@@ -145,12 +145,12 @@
           </p>
           <div>
             <label for="dispatcher-pin-input" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
-              Dispatcher PIN (Default: 1234)
+              Dispatcher PIN
             </label>
             <input
               type="password"
               id="dispatcher-pin-input"
-              placeholder="Enter PIN"
+              placeholder="Enter Dispatch PIN"
               onkeydown="if(event.key==='Enter') loginAsDispatcher()"
               class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base font-bold tracking-widest focus:border-haul-navy focus:outline-none"
             />
@@ -232,42 +232,82 @@
           </div>
           <h3 class="text-xl font-extrabold text-slate-900">Driver Private Phone Portal</h3>
           <p class="text-xs text-slate-500">
-            Select your name and enter your personal driver PIN to view your published loads, maps, and mark runs completed.
+            Sign in with your driver account credentials (or register a new driver account) to view your published loads, maps, and mark runs completed.
           </p>
           <div>
-            <label for="login-driver-select" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
-              Driver Name
+            <label for="driver-auth-email" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+              Driver Email
             </label>
-            <select
-              id="login-driver-select"
-              onchange="prefillDriverHint()"
+            <input
+              type="email"
+              id="driver-auth-email"
+              placeholder="driver@company.com"
+              onkeydown="if(event.key==='Enter') loginDriverWithSupabase()"
               class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:border-emerald-700 focus:outline-none"
-            ></select>
+            />
           </div>
           <div>
-            <div class="flex items-center justify-between mb-1">
-              <label for="driver-pin-input" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600">
-                Driver PIN
-              </label>
-              <span id="driver-pin-hint" class="text-[11px] font-semibold text-slate-400"></span>
-            </div>
+            <label for="driver-auth-password" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+              Password
+            </label>
             <input
               type="password"
-              id="driver-pin-input"
-              placeholder="Enter Driver PIN"
-              onkeydown="if(event.key==='Enter') loginAsDriver()"
-              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base font-bold tracking-widest focus:border-emerald-700 focus:outline-none"
+              id="driver-auth-password"
+              placeholder="Enter Password"
+              onkeydown="if(event.key==='Enter') loginDriverWithSupabase()"
+              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-bold focus:border-emerald-700 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label for="driver-auth-company-id" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+              Company ID <span class="text-[10px] font-semibold text-slate-400 normal-case">(Required for Driver Sign Up)</span>
+            </label>
+            <input
+              type="text"
+              id="driver-auth-company-id"
+              placeholder="Paste Company ID (UUID from Dispatch)"
+              class="w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-xs focus:border-emerald-700 focus:outline-none"
+            />
+          </div>
+          <div id="driver-signup-extra-fields" class="hidden space-y-2 pt-1">
+            <label for="driver-auth-fullname" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+              Driver Full Name
+            </label>
+            <input
+              type="text"
+              id="driver-auth-fullname"
+              placeholder="Driver Full Name (e.g., Marcus Stoltzfus)"
+              class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-bold focus:border-emerald-700 focus:outline-none"
             />
           </div>
         </div>
 
-        <button
-          type="button"
-          onclick="loginAsDriver()"
-          class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold py-3.5 px-5 rounded-xl shadow-sm transition cursor-pointer"
-        >
-          View My Loads
-        </button>
+        <div class="space-y-2.5">
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onclick="loginDriverWithSupabase()"
+              class="bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold py-3 px-4 rounded-xl shadow-sm text-sm transition cursor-pointer"
+            >
+              Driver Sign In
+            </button>
+            <button
+              type="button"
+              onclick="signUpDriverWithSupabase()"
+              class="bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-extrabold py-3 px-4 rounded-xl text-sm transition cursor-pointer"
+            >
+              Driver Sign Up
+            </button>
+          </div>
+          <button
+            type="button"
+            id="toggle-driver-signup-fields-btn"
+            onclick="toggleDriverSignUpFields()"
+            class="w-full text-center text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer"
+          >
+            New driver? Show Driver Full Name field to register
+          </button>
+        </div>
       </div>
     </div>
   </main>
@@ -1308,7 +1348,7 @@
       if (!user) return null;
       const { data, error } = await supabase
         .from('company_users')
-        .select('company_id, role, companies(id, name)')
+        .select('company_id, role, driver_record_id, full_name, companies(id, name)')
         .eq('user_id', user.id)
         .maybeSingle();
 
@@ -2668,36 +2708,221 @@ CRITICAL RULES:
     const { renderDriverPrivatePortal } = window.__modDriverPortal;
 
     function populateLoginDriverDropdown() {
-      const sel = document.getElementById('login-driver-select');
-      if (!sel) return;
-      sel.innerHTML = appState.drivers
-        .map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`)
-        .join('');
-      prefillDriverHint();
+      // Driver dropdown replaced by Supabase Auth driver sign-in/sign-up form
     }
 
-    function prefillDriverHint() {
-      const sel = document.getElementById('login-driver-select');
-      const hint = document.getElementById('driver-pin-hint');
-      if (!sel || !hint) return;
-      const drv = appState.drivers.find(d => d.id === sel.value);
-      hint.textContent = drv ? `PIN hint: ${drv.pin}` : '';
+    function toggleDriverSignUpFields(forceShow = null) {
+      const box = document.getElementById('driver-signup-extra-fields');
+      const btn = document.getElementById('toggle-driver-signup-fields-btn');
+      if (!box) return;
+      const shouldShow = forceShow !== null ? forceShow : box.classList.contains('hidden');
+      if (shouldShow) {
+        box.classList.remove('hidden');
+        if (btn) btn.textContent = 'Hide Driver Full Name field';
+      } else {
+        box.classList.add('hidden');
+        if (btn) btn.textContent = 'New driver? Show Driver Full Name field to register';
+      }
     }
 
     function checkUrlDirectDriverLogin() {
       const params = new URLSearchParams(window.location.search);
       const companyParam = params.get('company');
-      if (companyParam) setActiveCompanyId(companyParam);
-
-      const driverParam = params.get('driver');
-      if (driverParam) {
-        const drv = appState.drivers.find(d => d.id === driverParam);
-        if (drv) {
-          document.getElementById('login-driver-select').value = drv.id;
-          prefillDriverHint();
-          showToast(`Selected ${drv.name}. Enter your PIN to view your loads.`, 'info');
-        }
+      if (companyParam) {
+        setActiveCompanyId(companyParam);
       }
+      const compInput = document.getElementById('driver-auth-company-id');
+      if (compInput && (companyParam || appState.companyId)) {
+        compInput.value = companyParam || appState.companyId;
+      }
+
+      const emailParam = params.get('email');
+      if (emailParam) {
+        const emailInput = document.getElementById('driver-auth-email');
+        if (emailInput) emailInput.value = emailParam;
+      }
+    }
+
+    function matchAuthenticatedDriverRecord(user, membership) {
+      const userEmail = String(user?.email || '').trim().toLowerCase();
+      const metaName = String(
+        membership?.full_name || user?.user_metadata?.full_name || ''
+      ).trim().toLowerCase();
+
+      if (membership?.driver_record_id) {
+        const byRecordId = appState.drivers.find(d => d.id === membership.driver_record_id);
+        if (byRecordId) return byRecordId;
+      }
+
+      if (userEmail) {
+        const byEmail = appState.drivers.find(
+          d => String(d.email || '').trim().toLowerCase() === userEmail
+        );
+        if (byEmail) return byEmail;
+      }
+
+      if (metaName) {
+        const byName = appState.drivers.find(
+          d => String(d.name || '').trim().toLowerCase() === metaName
+        );
+        if (byName) return byName;
+      }
+
+      return null;
+    }
+
+    async function loginDriverWithSupabase() {
+      const email = document.getElementById('driver-auth-email').value.trim();
+      const password = document.getElementById('driver-auth-password').value;
+      if (!email || !password) {
+        showToast('Enter your driver email and password.', 'error');
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error || !data?.user) {
+        showToast(error?.message || 'Driver sign-in failed.', 'error');
+        return;
+      }
+
+      const membership = await resolveUserCompanyMembership(data.user);
+      if (membership?.company_id) {
+        await fetchTenantDataFromSupabase();
+        subscribeToTenantRealtime();
+      } else if (requireActiveCompanyId()) {
+        await fetchTenantDataFromSupabase();
+        subscribeToTenantRealtime();
+      }
+
+      let matchedDriver = matchAuthenticatedDriverRecord(data.user, membership);
+      if (!matchedDriver) {
+        const fallbackName =
+          membership?.full_name ||
+          data.user.user_metadata?.full_name ||
+          email.split('@')[0];
+        matchedDriver = {
+          id: `drv-${data.user.id.slice(0, 8)}`,
+          companyId: requireActiveCompanyId() || '',
+          name: fallbackName,
+          pin: '',
+          phone: '',
+          email,
+          daysOff: [],
+          avoidNight: false,
+          cutoffTime: ''
+        };
+        appState.drivers.push(matchedDriver);
+        await persistState();
+      }
+
+      uiState.session = { role: 'driver', driverId: matchedDriver.id };
+      document.getElementById('driver-auth-password').value = '';
+      await updateSupabaseAuthUI();
+      switchActiveView('driver');
+      showToast(`Welcome back, ${matchedDriver.name}!`, 'success');
+    }
+
+    async function signUpDriverWithSupabase() {
+      const email = document.getElementById('driver-auth-email').value.trim();
+      const password = document.getElementById('driver-auth-password').value;
+      const fullNameInput = document.getElementById('driver-auth-fullname');
+      const companyIdInput = document.getElementById('driver-auth-company-id');
+
+      toggleDriverSignUpFields(true);
+
+      const fullName = (fullNameInput?.value || '').trim();
+      const inviteCompanyId = (companyIdInput?.value || '').trim();
+
+      if (!email || !password) {
+        showToast('Enter your email and a password to register.', 'error');
+        return;
+      }
+      if (!inviteCompanyId) {
+        showToast('Enter the Company ID provided by your dispatcher.', 'error');
+        companyIdInput?.focus();
+        return;
+      }
+      if (!fullName) {
+        showToast('Enter your full name to match your dispatch roster.', 'error');
+        fullNameInput?.focus();
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            company_id: inviteCompanyId,
+            role: 'driver',
+            full_name: fullName
+          }
+        }
+      });
+
+      if (error) {
+        showToast(error.message || 'Driver registration failed.', 'error');
+        return;
+      }
+
+      setActiveCompanyId(inviteCompanyId);
+
+      // Explicitly persist company_id to the driver's Supabase profile when a session is active
+      if (data?.user) {
+        await supabase
+          .from('company_users')
+          .upsert(
+            {
+              user_id: data.user.id,
+              company_id: inviteCompanyId,
+              role: 'driver',
+              full_name: fullName
+            },
+            { onConflict: 'user_id' }
+          );
+      }
+
+      if (data?.session && data?.user) {
+        await resolveUserCompanyMembership(data.user);
+        await fetchTenantDataFromSupabase();
+        subscribeToTenantRealtime();
+
+        let matchedDriver = appState.drivers.find(
+          d =>
+            String(d.email || '').trim().toLowerCase() === email.toLowerCase() ||
+            String(d.name || '').trim().toLowerCase() === fullName.toLowerCase()
+        );
+        if (matchedDriver) {
+          matchedDriver.email = email;
+          matchedDriver.companyId = inviteCompanyId;
+        } else {
+          matchedDriver = {
+            id: `drv-${data.user.id.slice(0, 8)}`,
+            companyId: inviteCompanyId,
+            name: fullName,
+            pin: '',
+            phone: '',
+            email,
+            daysOff: [],
+            avoidNight: false,
+            cutoffTime: ''
+          };
+          appState.drivers.push(matchedDriver);
+        }
+
+        await supabase
+          .from('company_users')
+          .update({ driver_record_id: matchedDriver.id, company_id: inviteCompanyId })
+          .eq('user_id', data.user.id);
+
+        await persistState();
+        uiState.session = { role: 'driver', driverId: matchedDriver.id };
+        switchActiveView('driver');
+        showToast(`Account created & linked to Company ID! Signed in as ${matchedDriver.name}.`, 'success');
+        return;
+      }
+
+      showToast('Driver account created with your Company ID! Confirm your email (if required) and click Driver Sign In.', 'success');
     }
 
     async function updateSupabaseAuthUI() {
@@ -2801,25 +3026,12 @@ CRITICAL RULES:
       switchActiveView('dispatcher');
     }
 
-    function loginAsDriver() {
-      const driverId = document.getElementById('login-driver-select').value;
-      const enteredPin = document.getElementById('driver-pin-input').value.trim();
-      const drv = appState.drivers.find(d => d.id === driverId);
-      if (!drv) {
-        showToast('Please select a driver.', 'error');
-        return;
+    async function logoutSession() {
+      if (uiState.session.role === 'driver') {
+        await supabase.auth.signOut();
       }
-      if (enteredPin !== String(drv.pin)) {
-        showToast('Incorrect Driver PIN.', 'error');
-        return;
-      }
-      uiState.session = { role: 'driver', driverId: drv.id };
-      document.getElementById('driver-pin-input').value = '';
-      switchActiveView('driver');
-    }
-
-    function logoutSession() {
       uiState.session = { role: null, driverId: null };
+      await updateSupabaseAuthUI();
       switchActiveView('login');
     }
 
@@ -3250,8 +3462,9 @@ CRITICAL RULES:
       const drv = appState.drivers.find(d => d.id === driverId);
       if (!drv) return;
       const baseUrl = window.location.href.split('?')[0];
-      const companyParam = appState.companyId ? `&company=${encodeURIComponent(appState.companyId)}` : '';
-      const inviteMsg = `Hi ${drv.name}, view your Livestock Hauling schedule here: ${baseUrl}?driver=${drv.id}${companyParam} (PIN: ${drv.pin})`;
+      const companyParam = appState.companyId ? `?company=${encodeURIComponent(appState.companyId)}` : '';
+      const emailParam = drv.email ? `${companyParam ? '&' : '?'}email=${encodeURIComponent(drv.email)}` : '';
+      const inviteMsg = `Hi ${drv.name}, sign in or create your Driver Portal account here: ${baseUrl}${companyParam}${emailParam}${appState.companyId ? ` (Company ID: ${appState.companyId})` : ''}`;
 
       const ta = document.createElement('textarea');
       ta.value = inviteMsg;
@@ -3326,9 +3539,10 @@ CRITICAL RULES:
       signUpSupabaseCompany,
       signOutSupabaseCompany,
       loginAsDispatcher,
-      loginAsDriver,
+      loginDriverWithSupabase,
+      signUpDriverWithSupabase,
+      toggleDriverSignUpFields,
       logoutSession,
-      prefillDriverHint,
       toggleOriginalPdfViewer,
       handleEmailFileUpload,
       clearEmailUploadInputs,
