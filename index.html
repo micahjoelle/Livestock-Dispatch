@@ -1597,6 +1597,7 @@
     let pendingUploadImage = null;
     let pendingPdfPageImages = [];
     let pendingPdfPageTexts = [];
+    let pendingPdfInstruction = '';
     let pendingPdfObjectUrl = null;
     let pendingPdfFileName = '';
 
@@ -1622,6 +1623,7 @@
       pendingUploadImage = null;
       pendingPdfPageImages = [];
       pendingPdfPageTexts = [];
+      pendingPdfInstruction = '';
       const fileInput = document.getElementById('dispatch-file-input');
       if (fileInput) fileInput.value = '';
       const badge = document.getElementById('email-upload-badge');
@@ -1639,6 +1641,7 @@
       pendingUploadImage = null;
       pendingPdfPageImages = [];
       pendingPdfPageTexts = [];
+      pendingPdfInstruction = '';
 
       const badge = document.getElementById('email-upload-badge');
       const fnEl = document.getElementById('email-upload-filename');
@@ -1673,6 +1676,12 @@
           showToast('Rendering every PDF page for 100% accuracy...', 'info');
           const arrayBuf = await file.arrayBuffer();
           const pdfDoc = await window.pdfjsLib.getDocument({ data: arrayBuf }).promise;
+
+          // Explicitly instruct the Gemini API to process every page of this attached PDF without skipping any pages
+          pendingPdfInstruction =
+            `MANDATORY FULL-PDF INSTRUCTION (${file.name} — ${pdfDoc.numPages} total page${pdfDoc.numPages === 1 ? '' : 's'}): ` +
+            `Process EVERY SINGLE PAGE from Page 1 through Page ${pdfDoc.numPages} sequentially and exhaustively. ` +
+            `Extract 100% of all load data across all ${pdfDoc.numPages} page${pdfDoc.numPages === 1 ? '' : 's'} without skipping any pages, omitting any rows, or truncating any fields.`;
 
           const allPagesText = [];
           for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
@@ -1727,7 +1736,7 @@
           }
 
           pendingUploadText = allPagesText.join('\n\n');
-          showToast(`PDF ready (${pdfDoc.numPages} page${pdfDoc.numPages === 1 ? '' : 's'}). Click "Extract Loads (As Draft)".`, 'success');
+          showToast(`PDF ready (${pdfDoc.numPages} page${pdfDoc.numPages === 1 ? '' : 's'} queued for full Gemini extraction). Click "Extract Loads (As Draft)".`, 'success');
         } catch (err) {
           console.error('PDF read error:', err);
           showToast('Could not read PDF file. Verify it is not password-protected.', 'error');
@@ -2013,8 +2022,9 @@ CRITICAL RULES:
             const nextLines = i + 1 < pendingPdfPageTexts.length ? pendingPdfPageTexts[i + 1].split('\n').slice(0, 14).join('\n') : '';
 
             const promptText =
+              `${pendingPdfInstruction ? `${pendingPdfInstruction}\n\n` : ''}` +
               `EXHAUSTIVE FULL-PAGE SCAN — Page ${pageImg.pageNum} of ${pendingPdfPageImages.length}.\n` +
-              `Read the entire page image and text from top to bottom. Extract EVERY SINGLE load present on Page ${pageImg.pageNum} without skipping or truncating any load or field.\n\n` +
+              `Read the entire page image and text from top to bottom. Extract EVERY SINGLE load present on Page ${pageImg.pageNum} without skipping any pages or truncating any load or field.\n\n` +
               (prevLines ? `BOTTOM OF PREVIOUS PAGE (use to complete any load that started on Page ${pageImg.pageNum - 1} and finishes on Page ${pageImg.pageNum}):\n${prevLines}\n\n` : '') +
               `PAGE ${pageImg.pageNum} COMPLETE TEXT:\n${pendingPdfPageTexts[i] || ''}\n\n` +
               (nextLines ? `TOP OF NEXT PAGE (use ONLY to complete the Arrival/Delivery or details of a load that begins at the bottom of Page ${pageImg.pageNum}):\n${nextLines}` : '');
