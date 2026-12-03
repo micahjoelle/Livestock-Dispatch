@@ -1963,14 +1963,16 @@
       const apiKey = localStorage.getItem('livestock_gemini_key') || '';
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const systemPrompt = `You are a precision livestock hauling dispatch parser.
-Extract every individual hog/livestock load from the provided dispatch document.
+      const systemPrompt = `You are an exhaustive, zero-omission livestock hauling dispatch parser.
+Process EVERY SINGLE PAGE of the attached document from top to bottom and extract 100% of all individual hog/livestock loads without skipping, summarizing, omitting, or truncating any row or field.
 CRITICAL RULES:
-1. Every load has a Move Number (digits only) and a Kill Date / Load Date. Convert dates like 3/27 or 03/27/26 to YYYY-MM-DD (using current year 2026 if year omitted).
-2. Each load has a P (Pickup farm) row and an A (Arrival/Delivery processing plant) row.
-   - pickupFarm & pickupAddress come ONLY from the P (Pickup) row. Ignore any "other trucks coming to the farm" notes for destination (keep them in rawClipping).
+1. Completeness & Zero Truncation: Read every line, table cell, header, footer, and note on every page. Never stop early, never abbreviate text, and never omit any load—even if a load spans across a page break or appears in dense multi-column tables.
+2. Move Number & Kill Date: Every load has a Move Number (digits only) and a Kill Date / Load Date. Convert dates like 3/27 or 03/27/26 to YYYY-MM-DD (using current year 2026 if year omitted).
+3. Pickup (P) vs. Arrival/Delivery (A): Each load has a P (Pickup farm) row and an A (Arrival/Delivery processing plant) row.
+   - pickupFarm & pickupAddress come ONLY from the P (Pickup) row. Ignore any "other trucks coming to the farm" notes for destination (preserve those full notes in rawClipping).
    - destination & destinationAddress come ONLY from the A (Arrival/Delivery) row.
-3. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").`;
+   - Copy the complete, untruncated dispatch text block for each load into rawClipping.
+4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").`;
 
       const responseSchema = {
         type: 'OBJECT',
@@ -2011,10 +2013,11 @@ CRITICAL RULES:
             const nextLines = i + 1 < pendingPdfPageTexts.length ? pendingPdfPageTexts[i + 1].split('\n').slice(0, 14).join('\n') : '';
 
             const promptText =
-              `Extract all loads shown on Page ${pageImg.pageNum} of ${pendingPdfPageImages.length}.\n` +
-              (prevLines ? `BOTTOM OF PREVIOUS PAGE (for split-page context):\n${prevLines}\n\n` : '') +
-              `PAGE ${pageImg.pageNum} TEXT:\n${pendingPdfPageTexts[i] || ''}\n\n` +
-              (nextLines ? `TOP OF NEXT PAGE (only to finish a load starting at the bottom of Page ${pageImg.pageNum}):\n${nextLines}` : '');
+              `EXHAUSTIVE FULL-PAGE SCAN — Page ${pageImg.pageNum} of ${pendingPdfPageImages.length}.\n` +
+              `Read the entire page image and text from top to bottom. Extract EVERY SINGLE load present on Page ${pageImg.pageNum} without skipping or truncating any load or field.\n\n` +
+              (prevLines ? `BOTTOM OF PREVIOUS PAGE (use to complete any load that started on Page ${pageImg.pageNum - 1} and finishes on Page ${pageImg.pageNum}):\n${prevLines}\n\n` : '') +
+              `PAGE ${pageImg.pageNum} COMPLETE TEXT:\n${pendingPdfPageTexts[i] || ''}\n\n` +
+              (nextLines ? `TOP OF NEXT PAGE (use ONLY to complete the Arrival/Delivery or details of a load that begins at the bottom of Page ${pageImg.pageNum}):\n${nextLines}` : '');
 
             try {
               const res = await fetchGeminiWithRetry(endpoint, {
@@ -2047,7 +2050,11 @@ CRITICAL RULES:
           if (pendingUploadImage) {
             parts.push({ inlineData: { mimeType: pendingUploadImage.mimeType, data: pendingUploadImage.data } });
           }
-          parts.push({ text: combinedText || 'Extract all livestock dispatch loads from this image.' });
+          parts.push({
+            text: combinedText
+              ? `Process the entire document below from start to finish and extract 100% of all loads without skipping or truncating any data:\n\n${combinedText}`
+              : 'Process this entire dispatch image from top to bottom and extract 100% of all livestock dispatch loads without skipping or truncating any data.'
+          });
 
           try {
             const res = await fetchGeminiWithRetry(endpoint, {
