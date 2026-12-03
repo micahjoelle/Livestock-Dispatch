@@ -1,5 +1,58 @@
-<!-- ... existing code ... -->
-          <div class="flex items-center gap-2 text-xs text-slate-300">
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Livestock Hauling Dispatch &amp; Driver Portal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            haul: {
+              navy: '#0f172a',
+              navyLight: '#1e293b',
+              amber: '#d97706',
+              amberHover: '#b45309',
+              emerald: '#065f46'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; color: #000 !important; }
+      #payroll-print-sheet { display: block !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none no-print"></div>
+
+  <!-- Top Navigation Header -->
+  <header class="bg-haul-navy text-white shadow-lg border-b-4 border-haul-amber sticky top-0 z-30 no-print">
+    <div class="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="bg-haul-amber/20 border border-haul-amber/50 p-2 rounded-xl shrink-0">
+          <svg class="w-7 h-7 text-haul-amber" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 17a2 2 0 11-4 0 2 2 0 014 0zM19 17a2 2 0 11-4 0 2 2 0 014 0z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-lg sm:text-xl font-black tracking-tight leading-tight truncate">Livestock Hauling Dispatch</h1>
+          <div class="flex items-center gap-2 text-xs text-slate-300 flex-wrap">
             <span id="header-subtitle" class="truncate">Weekly Load Balancer &amp; Driver Portal</span>
             <span id="company-tenant-pill" class="hidden text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-200 border border-blue-400/30 shrink-0">
               Company
@@ -9,7 +62,102 @@
               <span id="cloud-sync-text">Connecting...</span>
             </span>
           </div>
-<!-- ... existing code ... -->
+        </div>
+      </div>
+
+      <!-- Dispatcher Toolbar (Visible when logged in as Dispatcher) -->
+      <div id="dispatcher-header-actions" class="hidden flex-wrap items-center gap-2">
+        <button
+          id="header-view-pdf-btn"
+          type="button"
+          onclick="toggleOriginalPdfViewer()"
+          class="hidden items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm shadow-xs transition cursor-pointer"
+        >
+          <span>View Original PDF</span>
+        </button>
+        <button
+          type="button"
+          onclick="openLoadModal()"
+          class="bg-haul-amber hover:bg-haul-amberHover text-white font-extrabold px-3.5 py-2 rounded-xl text-xs sm:text-sm shadow-xs transition cursor-pointer"
+        >
+          + Manual Load
+        </button>
+        <button
+          type="button"
+          onclick="openRosterModal()"
+          class="bg-white/10 hover:bg-white/20 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm border border-white/15 transition cursor-pointer"
+        >
+          Drivers &amp; Availability
+        </button>
+        <button
+          type="button"
+          onclick="openSettingsModal()"
+          class="bg-white/10 hover:bg-white/20 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm border border-white/15 transition cursor-pointer"
+        >
+          Pay &amp; AI
+        </button>
+        <button
+          type="button"
+          onclick="logoutSession()"
+          class="bg-red-500/20 hover:bg-red-500/30 text-red-200 font-bold px-3 py-2 rounded-xl text-xs sm:text-sm border border-red-400/30 transition cursor-pointer"
+        >
+          Lock / Switch
+        </button>
+      </div>
+
+      <!-- Driver Header Actions (Visible when logged in as Driver) -->
+      <div id="driver-header-actions" class="hidden items-center gap-2">
+        <button
+          type="button"
+          onclick="logoutSession()"
+          class="bg-white/15 hover:bg-white/25 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm border border-white/20 transition cursor-pointer"
+        >
+          Log Out
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ======================================================================= -->
+  <!-- VIEW 1: LOGIN SCREEN (DISPATCHER OR DRIVER PORTAL)                      -->
+  <!-- ======================================================================= -->
+  <main id="login-view" class="flex-1 max-w-4xl w-full mx-auto px-4 py-8 sm:py-12 flex flex-col justify-center">
+    <div class="text-center mb-8">
+      <span class="inline-block bg-amber-100 text-amber-900 font-extrabold text-xs uppercase tracking-wider px-3 py-1 rounded-full mb-2">
+        Hog &amp; Livestock Transport Operations
+      </span>
+      <h2 class="text-2xl sm:text-3xl font-black text-slate-900">Sign In to Dispatch or Driver Portal</h2>
+      <p class="text-sm text-slate-600 mt-1">
+        Dispatchers manage weekly schedules &amp; payroll. Drivers sign in with their PIN to view assigned runs.
+      </p>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <!-- Dispatcher Login Card -->
+      <div class="bg-white rounded-2xl shadow-md border border-slate-200 p-6 flex flex-col justify-between space-y-5">
+        <div class="space-y-3">
+          <div class="w-11 h-11 rounded-xl bg-haul-navy text-haul-amber flex items-center justify-center font-black text-lg">
+            HQ
+          </div>
+          <h3 class="text-xl font-extrabold text-slate-900">Dispatcher Command Board</h3>
+          <p class="text-xs text-slate-500">
+            Upload dispatch PDFs, review drafts, balance driver workloads, push live schedules, and print payroll.
+          </p>
+          <div>
+            <label for="dispatcher-pin-input" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+              Dispatcher PIN (Default: 1234)
+            </label>
+            <input
+              type="password"
+              id="dispatcher-pin-input"
+              placeholder="Enter PIN"
+              onkeydown="if(event.key==='Enter') loginAsDispatcher()"
+              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base font-bold tracking-widest focus:border-haul-navy focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div class="space-y-3">
           <button
             type="button"
             onclick="loginAsDispatcher()"
@@ -18,7 +166,7 @@
             Open Dispatch Board
           </button>
 
-          <!-- Supabase Company Account Sign-In / Sign-Up -->
+          <!-- Supabase Multi-Tenant Company Account Sign-In / Sign-Up -->
           <div class="pt-3 border-t border-slate-200 space-y-2">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Company Cloud Account</span>
@@ -77,7 +225,480 @@
       </div>
 
       <!-- Driver Phone Portal Login Card -->
-<!-- ... existing code ... -->
+      <div class="bg-white rounded-2xl shadow-md border border-slate-200 p-6 flex flex-col justify-between space-y-5">
+        <div class="space-y-3">
+          <div class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-black text-lg">
+            DRV
+          </div>
+          <h3 class="text-xl font-extrabold text-slate-900">Driver Private Phone Portal</h3>
+          <p class="text-xs text-slate-500">
+            Select your name and enter your personal driver PIN to view your published loads, maps, and mark runs completed.
+          </p>
+          <div>
+            <label for="login-driver-select" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+              Driver Name
+            </label>
+            <select
+              id="login-driver-select"
+              onchange="prefillDriverHint()"
+              class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:border-emerald-700 focus:outline-none"
+            ></select>
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label for="driver-pin-input" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                Driver PIN
+              </label>
+              <span id="driver-pin-hint" class="text-[11px] font-semibold text-slate-400"></span>
+            </div>
+            <input
+              type="password"
+              id="driver-pin-input"
+              placeholder="Enter Driver PIN"
+              onkeydown="if(event.key==='Enter') loginAsDriver()"
+              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base font-bold tracking-widest focus:border-emerald-700 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onclick="loginAsDriver()"
+          class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold py-3.5 px-5 rounded-xl shadow-sm transition cursor-pointer"
+        >
+          View My Loads
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <!-- ======================================================================= -->
+  <!-- VIEW 2: DISPATCHER DASHBOARD                                            -->
+  <!-- ======================================================================= -->
+  <main id="dispatcher-view" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
+
+    <!-- Original PDF Reader Drawer (Collapsible) -->
+    <section id="original-pdf-panel" class="hidden bg-white rounded-2xl shadow-md border-2 border-blue-300 overflow-hidden no-print">
+      <div class="bg-blue-900 text-white px-5 py-3 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="font-extrabold text-sm sm:text-base">Original Dispatch PDF Viewer</span>
+          <span id="original-pdf-filename" class="text-xs text-blue-200 font-medium"></span>
+        </div>
+        <button
+          type="button"
+          onclick="toggleOriginalPdfViewer(false)"
+          class="bg-white/15 hover:bg-white/25 text-white text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer"
+        >
+          Close PDF Reader
+        </button>
+      </div>
+      <div id="original-pdf-container" class="p-4 bg-slate-800 max-h-[540px] overflow-y-auto space-y-4">
+        <iframe id="original-pdf-iframe" class="w-full h-[500px] rounded-xl bg-white hidden"></iframe>
+        <div id="original-pdf-pages-fallback" class="space-y-4"></div>
+      </div>
+    </section>
+
+    <!-- Step 1: Dispatch Sheet / PDF / Email Extractor -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden no-print">
+      <div class="bg-haul-navy text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <span class="bg-haul-amber text-slate-950 font-black text-xs px-2.5 py-0.5 rounded-md uppercase">Import</span>
+          <h2 class="font-extrabold text-base sm:text-lg">Upload Dispatch PDF, Screenshot, or Paste Sheet</h2>
+        </div>
+        <div class="flex items-center gap-3 text-xs">
+          <button
+            type="button"
+            onclick="loadSampleEmailDispatch()"
+            class="text-amber-300 hover:text-amber-200 font-bold underline cursor-pointer"
+          >
+            Load Sample Sheet
+          </button>
+        </div>
+      </div>
+
+      <div class="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <!-- File Upload Dropzone -->
+        <div class="lg:col-span-5 space-y-2.5">
+          <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-600">
+            Dispatch PDF or Photo
+          </label>
+          <input
+            type="file"
+            id="dispatch-file-input"
+            accept=".pdf,image/*,.txt,.csv"
+            class="hidden"
+            onchange="handleEmailFileUpload(event)"
+          />
+          <label
+            for="dispatch-file-input"
+            class="flex flex-col items-center justify-center w-full min-h-[126px] border-2 border-dashed border-slate-300 hover:border-haul-amber bg-slate-50 hover:bg-amber-50/40 rounded-2xl p-4 cursor-pointer transition text-center"
+          >
+            <span class="font-extrabold text-slate-800 text-sm">Tap to Upload Dispatch PDF or Image</span>
+            <span class="text-xs text-slate-500 mt-1">Scans every page, pairs P (Pickup) &amp; A (Delivery), and detects Split loads</span>
+          </label>
+          <div id="email-upload-badge" class="hidden items-center justify-between bg-blue-50 border border-blue-200 rounded-xl px-3 py-2 text-xs">
+            <span id="email-upload-filename" class="font-bold text-blue-950 truncate"></span>
+            <button
+              type="button"
+              onclick="clearEmailUploadInputs()"
+              class="text-red-600 font-extrabold ml-2 hover:underline cursor-pointer"
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+
+        <!-- Pasted Text + Extract Action -->
+        <div class="lg:col-span-7 space-y-3">
+          <div>
+            <label for="dispatch-email-text" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+              Or Paste Dispatch Text
+            </label>
+            <textarea
+              id="dispatch-email-text"
+              rows="3"
+              placeholder="Paste dispatch rows or notes here..."
+              class="w-full rounded-xl border border-slate-300 p-3 text-sm text-slate-800 focus:border-haul-navy focus:outline-none"
+            ></textarea>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <button
+              id="extract-dispatch-btn"
+              type="button"
+              onclick="parseAndAutoDispatchEmail()"
+              class="flex-1 min-w-[210px] inline-flex items-center justify-center gap-2 bg-haul-amber hover:bg-haul-amberHover text-white font-extrabold text-sm sm:text-base py-3 px-5 rounded-xl shadow-sm transition cursor-pointer"
+            >
+              <svg id="extract-spinner" class="hidden w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+              </svg>
+              <span id="extract-btn-text">Extract Loads (As Draft)</span>
+            </button>
+            <button
+              type="button"
+              onclick="rebalanceExistingWeek()"
+              class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs sm:text-sm py-3 px-4 rounded-xl border border-slate-300 transition cursor-pointer"
+            >
+              Re-Balance Week
+            </button>
+            <button
+              type="button"
+              onclick="requestClearWeekVerification()"
+              class="bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs sm:text-sm py-3 px-4 rounded-xl border border-red-200 transition cursor-pointer"
+            >
+              Clear Week
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Draft Review Banner & Push to Drivers Bar -->
+    <section id="draft-publish-banner" class="hidden bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs no-print">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="bg-amber-500 text-slate-950 font-black text-xs px-2.5 py-0.5 rounded-full uppercase">Draft Review</span>
+          <h3 id="draft-count-heading" class="font-extrabold text-amber-950 text-sm sm:text-base">
+            0 Draft Loads Hidden from Drivers
+          </h3>
+        </div>
+        <p class="text-xs text-amber-900 mt-0.5">
+          Review Move #s, dates, pay rates, and driver assignments below. Drivers cannot see Draft loads until you push them live.
+        </p>
+      </div>
+      <button
+        type="button"
+        onclick="publishAllDraftLoads()"
+        class="bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm px-5 py-3 rounded-xl shadow-sm transition shrink-0 cursor-pointer"
+      >
+        Push Draft Loads to Drivers
+      </button>
+    </section>
+
+    <!-- Driver Workload & Pay Equity Cards -->
+    <section class="space-y-3 no-print">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-extrabold uppercase tracking-wider text-slate-600">Driver Load Equity &amp; Weekly Pay</h3>
+        <button
+          type="button"
+          onclick="selectDriverFilter('ALL')"
+          class="text-xs font-bold text-haul-navy hover:underline cursor-pointer"
+        >
+          Show All Drivers
+        </button>
+      </div>
+      <div id="driver-equity-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+    </section>
+
+    <!-- Overflow / Unassigned Pool -->
+    <section id="overflow-pool-section" class="hidden bg-rose-50 border-2 border-rose-300 rounded-2xl overflow-hidden no-print">
+      <div class="bg-rose-800 text-white px-5 py-3 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="font-extrabold text-sm sm:text-base">Unassigned / Overflow Loads</span>
+          <span id="overflow-count-badge" class="bg-white text-rose-900 font-black text-xs px-2.5 py-0.5 rounded-full">0</span>
+        </div>
+        <button
+          type="button"
+          onclick="toggleOverflowSection()"
+          id="overflow-toggle-btn"
+          class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1 rounded-lg cursor-pointer"
+        >
+          Collapse
+        </button>
+      </div>
+      <div id="overflow-cards-grid" class="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- Master Dispatch Schedule Board -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden no-print">
+      <div class="bg-slate-800 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 class="font-extrabold text-base sm:text-lg">Master Dispatch Schedule</h3>
+          <p id="board-filter-subtitle" class="text-xs text-slate-300">Showing all drivers &amp; days</p>
+        </div>
+        <div id="day-filter-tabs" class="flex flex-wrap items-center gap-1.5"></div>
+      </div>
+
+      <div id="master-board-grid" class="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      <div id="master-board-empty" class="hidden py-12 px-4 text-center text-slate-500 text-sm font-semibold">
+        No loads match the selected filter. Upload a dispatch sheet or click "+ Manual Load" above.
+      </div>
+    </section>
+
+    <!-- Completed Loads & Driver Payroll Settlement Section -->
+    <section id="payroll-print-sheet" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="bg-emerald-900 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 class="font-extrabold text-base sm:text-lg">Completed Loads &amp; Driver Payroll</h3>
+          <p class="text-xs text-emerald-200">Loads marked Completed by drivers on their phone portal appear here automatically.</p>
+        </div>
+        <div class="flex items-center gap-2 no-print">
+          <select
+            id="payroll-driver-filter"
+            onchange="renderCompletedPayrollSection()"
+            class="rounded-xl bg-white/15 text-white border border-white/25 px-3 py-2 text-xs font-bold focus:outline-none"
+          >
+            <option value="ALL" class="text-slate-900">All Drivers</option>
+          </select>
+          <button
+            type="button"
+            onclick="printDriverPayrollSheet('ALL')"
+            class="bg-white text-emerald-950 hover:bg-emerald-50 font-extrabold text-xs sm:text-sm px-4 py-2 rounded-xl shadow-xs transition cursor-pointer"
+          >
+            Print Pay Sheet
+          </button>
+        </div>
+      </div>
+      <div id="completed-payroll-container" class="p-5 space-y-5"></div>
+    </section>
+
+  </main>
+
+  <!-- ======================================================================= -->
+  <!-- VIEW 3: DRIVER PRIVATE PHONE PORTAL                                     -->
+  <!-- ======================================================================= -->
+  <main id="driver-portal-view" class="hidden flex-1 max-w-2xl w-full mx-auto px-4 py-6 space-y-5">
+    <div class="bg-haul-navy text-white rounded-2xl p-5 shadow-md flex items-center justify-between gap-4">
+      <div>
+        <span class="text-xs font-extrabold uppercase tracking-wider text-amber-400">Driver Schedule</span>
+        <h2 id="portal-driver-name" class="text-2xl font-black mt-0.5">Driver</h2>
+        <p id="portal-driver-stats" class="text-xs text-slate-300 mt-1">0 active loads &bull; $0.00 est. pay</p>
+      </div>
+      <div class="text-right">
+        <span class="inline-block bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-xs font-extrabold px-3 py-1 rounded-full">
+          Live Portal
+        </span>
+      </div>
+    </div>
+
+    <div id="driver-portal-loads-list" class="space-y-4"></div>
+  </main>
+
+  <!-- ======================================================================= -->
+  <!-- MODALS                                                                  -->
+  <!-- ======================================================================= -->
+
+  <!-- Modal 1: Add / Edit Load -->
+  <div id="load-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between">
+        <h3 id="load-modal-title" class="font-extrabold text-lg">Add / Edit Load</h3>
+        <button type="button" onclick="closeLoadModal()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">
+          &#10005;
+        </button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-3.5 text-sm">
+        <input type="hidden" id="edit-load-id" />
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Move Number</label>
+            <input type="text" id="field-move-number" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Kill / Load Date</label>
+            <input type="date" id="field-date" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Assigned Driver</label>
+            <select id="field-driver" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold"></select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Pickup Time (P)</label>
+            <input type="time" id="field-pickup-time" value="06:00" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Delivery Time (A)</label>
+            <input type="time" id="field-dropoff-time" value="09:00" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Pickup Farm (P)</label>
+            <input type="text" id="field-pickup-farm" oninput="onModalFarmOrMilesChange()" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Farmer Phone</label>
+            <input type="text" id="field-farmer-phone" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Pickup Farm Address</label>
+          <input type="text" id="field-pickup-address" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Drop-Off Plant (A)</label>
+            <input type="text" id="field-destination" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Drop-Off Address</label>
+            <input type="text" id="field-destination-address" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Livestock / Head</label>
+            <input type="text" id="field-livestock" value="Market Hogs" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold" />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Loaded Miles</label>
+            <input type="number" id="field-miles" value="65" oninput="onModalFarmOrMilesChange()" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Driver Pay ($)</label>
+            <input type="number" step="0.01" id="field-custom-pay" placeholder="Auto" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-extrabold text-emerald-800" />
+            <span id="farm-rate-memory-hint" class="text-[10px] font-bold text-emerald-700"></span>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Dispatch Clipping / Notes</label>
+          <textarea id="field-notes" rows="2" class="w-full rounded-xl border border-slate-300 p-2.5 text-xs"></textarea>
+        </div>
+      </div>
+      <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2">
+        <button type="button" onclick="closeLoadModal()" class="px-4 py-2 rounded-xl border border-slate-300 font-bold text-sm cursor-pointer">Cancel</button>
+        <button type="button" onclick="saveLoadFromModal()" class="bg-haul-navy hover:bg-haul-navyLight text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Save Load</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Driver Roster & Availability -->
+  <div id="roster-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between">
+        <h3 class="font-extrabold text-lg">Driver Roster, PINs &amp; Availability Rules</h3>
+        <button type="button" onclick="closeRosterModal()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-5">
+        <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+          <h4 class="text-xs font-extrabold uppercase text-slate-600">Add New Driver</h4>
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+            <input type="text" id="new-driver-name" placeholder="Driver Full Name" class="sm:col-span-4 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold" />
+            <input type="text" id="new-driver-pin" placeholder="PIN (4 digits)" class="sm:col-span-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold" />
+            <input type="text" id="new-driver-phone" placeholder="Phone (optional)" class="sm:col-span-3 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+            <button type="button" onclick="addDriverFromModal()" class="sm:col-span-3 bg-haul-amber hover:bg-haul-amberHover text-white font-extrabold text-sm py-2 px-3 rounded-xl cursor-pointer">+ Add Driver</button>
+          </div>
+          <div class="flex flex-wrap items-center gap-4 text-xs">
+            <label class="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
+              <input type="checkbox" id="new-driver-avoid-night" class="rounded" />
+              <span>Avoid Overnight Runs (21:00 - 04:00)</span>
+            </label>
+            <div class="flex items-center gap-1.5">
+              <span class="font-bold text-slate-700">Back-By Cutoff:</span>
+              <input type="time" id="new-driver-cutoff" class="rounded-lg border border-slate-300 bg-white px-2 py-1 font-bold" />
+            </div>
+          </div>
+        </div>
+        <div id="roster-drivers-list" class="space-y-3"></div>
+      </div>
+      <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-end">
+        <button type="button" onclick="closeRosterModal()" class="bg-haul-navy text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Pay Rates, AI Key & Multi-Tenant Company ID Settings -->
+  <div id="settings-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between">
+        <h3 class="font-extrabold text-lg">Pay Rates, AI Scanner &amp; Company Tenant</h3>
+        <button type="button" onclick="closeSettingsModal()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-4 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Pay Structure</label>
+            <select id="setting-pay-mode" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold">
+              <option value="mile">Per Loaded Mile ($/mi)</option>
+              <option value="load">Flat Tier Per Load ($)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Dispatcher PIN</label>
+            <input type="text" id="setting-dispatcher-pin" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+          </div>
+        </div>
+
+        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2.5">
+          <span class="block text-xs font-extrabold uppercase text-slate-600">Mileage Rates ($/mi)</span>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="text-[11px] font-bold text-slate-500">Short (&lt;60m)</label>
+              <input type="number" step="0.05" id="rate-mile-short" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold" />
+            </div>
+            <div>
+              <label class="text-[11px] font-bold text-slate-500">Med (60-149m)</label>
+              <input type="number" step="0.05" id="rate-mile-medium" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold" />
+            </div>
+            <div>
+              <label class="text-[11px] font-bold text-slate-500">Long (150m+)</label>
+              <input type="number" step="0.05" id="rate-mile-long" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold" />
+            </div>
+          </div>
+          <span class="block text-xs font-extrabold uppercase text-slate-600 pt-1">Flat Load Tiers ($)</span>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="text-[11px] font-bold text-slate-500">Short (&lt;60m)</label>
+              <input type="number" step="5" id="rate-flat-short" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold" />
+            </div>
+            <div>
+              <label class="text-[11px] font-bold text-slate-500">Med (60-149m)</label>
+              <input type="number" step="5" id="rate-flat-medium" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold" />
+            </div>
+            <div>
+              <label class="text-[11px] font-bold text-slate-500">Long (150m+)</label>
+              <input type="number" step="5" id="rate-flat-long" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold" />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Gemini API Key (For PDF Vision Extraction)</label>
+          <input type="password" id="setting-gemini-key" placeholder="AIzaSy..." class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs" />
+        </div>
+
         <div class="bg-blue-50/70 p-3.5 rounded-xl border border-blue-200 space-y-2">
           <div class="flex items-center justify-between">
             <label class="block text-xs font-extrabold uppercase text-haul-navy">
@@ -91,27 +712,162 @@
           <div class="grid grid-cols-1 gap-2">
             <div>
               <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-0.5">Active Company ID (UUID)</label>
-              <input
-                type="text"
-                id="setting-company-id"
-                placeholder="Auto-filled on sign-in or paste company UUID"
-                class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs focus:border-haul-navy focus:outline-none"
-              />
+              <input type="text" id="setting-company-id" placeholder="Auto-filled on sign-in or paste company UUID" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs" />
             </div>
             <div>
               <label class="block text-[10px] font-extrabold uppercase text-slate-500 mb-0.5">Company Name</label>
-              <input
-                type="text"
-                id="setting-company-name"
-                placeholder="e.g., Keystone Livestock Hauling"
-                class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold focus:border-haul-navy focus:outline-none"
-              />
+              <input type="text" id="setting-company-name" placeholder="e.g., Keystone Livestock Hauling" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold" />
             </div>
           </div>
         </div>
       </div>
-<!-- ... existing code ... -->
-  <!-- MODULE 2: APPLICATION STATE, PAY RATES & SUPABASE MULTI-TENANT SYNC -->
+      <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2">
+        <button type="button" onclick="closeSettingsModal()" class="px-4 py-2 rounded-xl border border-slate-300 font-bold text-sm cursor-pointer">Cancel</button>
+        <button type="button" onclick="saveSettingsFromModal()" class="bg-haul-navy text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Two-Step Delete Verification -->
+  <div id="two-step-delete-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-xs z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border-2 border-red-300 w-full max-w-md overflow-hidden">
+      <div class="bg-red-800 text-white px-5 py-4">
+        <span class="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded">Step 2 of 2 Verification</span>
+        <h3 id="delete-modal-title" class="font-extrabold text-lg mt-1">Confirm Permanent Deletion</h3>
+      </div>
+      <div class="p-5 space-y-3 text-sm">
+        <p id="delete-modal-summary" class="text-slate-700 font-semibold"></p>
+        <div id="delete-modal-pin-wrapper" class="hidden">
+          <label class="block text-xs font-extrabold uppercase text-red-800 mb-1">Enter Dispatcher PIN to Confirm Clear Week</label>
+          <input type="password" id="delete-confirm-pin-input" placeholder="Dispatcher PIN" class="w-full rounded-xl border border-red-300 px-3 py-2 font-bold" />
+        </div>
+      </div>
+      <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2">
+        <button type="button" onclick="closeTwoStepDeleteModal()" class="px-4 py-2 rounded-xl border border-slate-300 font-bold text-sm cursor-pointer">Cancel</button>
+        <button type="button" onclick="executeConfirmedDelete()" class="bg-red-700 hover:bg-red-800 text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Yes, Permanently Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- MODULE 1: CONSTANTS, GEO & TURNAROUND MATH                              -->
+  <!-- ======================================================================= -->
+  <script type="module" id="mod-math">
+    export const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    export const WASHOUT_MINUTES = 45;
+
+    export function timeToMinutes(hhmm) {
+      if (!hhmm || !String(hhmm).includes(':')) return 360;
+      const [h, m] = String(hhmm).split(':').map(n => parseInt(n, 10) || 0);
+      return h * 60 + m;
+    }
+
+    export function minutesTo12Hr(mins) {
+      const wrapped = ((mins % 1440) + 1440) % 1440;
+      const h24 = Math.floor(wrapped / 60);
+      const m = wrapped % 60;
+      const suffix = h24 >= 12 ? 'PM' : 'AM';
+      const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+      return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+    }
+
+    export function formatTime12Hr(hhmm) {
+      return minutesTo12Hr(timeToMinutes(hhmm));
+    }
+
+    export function getDayNameFromIso(isoDate) {
+      if (!isoDate) return 'Mon';
+      const [y, m, d] = isoDate.split('-').map(Number);
+      const dt = new Date(y, (m || 1) - 1, d || 1);
+      return DAY_NAMES[dt.getDay()] || 'Mon';
+    }
+
+    export function formatDisplayDate(isoDate) {
+      if (!isoDate) return '';
+      const [y, m, d] = isoDate.split('-').map(Number);
+      return `${getDayNameFromIso(isoDate)} ${m}/${d}`;
+    }
+
+    export function normalizeMoveKey(rawMove) {
+      const digitsOnly = String(rawMove || '').replace(/\D/g, '');
+      return digitsOnly.length >= 4 ? digitsOnly : '';
+    }
+
+    export function normalizeSplitKey(rawSplit) {
+      const s = String(rawSplit || '').toLowerCase().trim();
+      if (!s || s.includes('cull')) return '';
+      const compact = s.replace(/[^a-z0-9]/g, '');
+      if (compact.includes('split')) return compact;
+      if (compact === 'nae' || compact === 'ftr') return `split${compact}`;
+      return '';
+    }
+
+    export function countDistinctTrailerLoads(loadsArr) {
+      const seen = new Set();
+      let count = 0;
+      (loadsArr || []).forEach(l => {
+        const mv = normalizeMoveKey(l.moveNumber);
+        const sp = normalizeSplitKey(l.splitTag);
+        const key = mv && sp ? `${mv}__${l.date || ''}` : l.id;
+        if (!seen.has(key)) {
+          seen.add(key);
+          count += 1;
+        }
+      });
+      return count;
+    }
+
+    export function estimateDriveMinutes(miles) {
+      const m = Math.max(5, Number(miles) || 60);
+      return Math.round((m / 52) * 60);
+    }
+
+    export function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    export function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const colors = {
+        success: 'bg-emerald-800 text-white border-emerald-500',
+        error: 'bg-red-800 text-white border-red-500',
+        info: 'bg-slate-900 text-white border-slate-700'
+      };
+      const el = document.createElement('div');
+      el.className = `${colors[type] || colors.info} border px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-bold pointer-events-auto transition`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.classList.add('opacity-0');
+        setTimeout(() => el.remove(), 250);
+      }, 4000);
+    }
+
+    window.__modMath = {
+      DAY_NAMES,
+      WASHOUT_MINUTES,
+      timeToMinutes,
+      minutesTo12Hr,
+      formatTime12Hr,
+      getDayNameFromIso,
+      formatDisplayDate,
+      normalizeMoveKey,
+      normalizeSplitKey,
+      countDistinctTrailerLoads,
+      estimateDriveMinutes,
+      escapeHtml,
+      showToast
+    };
+  </script>
+
+  <!-- ======================================================================= -->
+  <!-- MODULE 2: APPLICATION STATE, PAY RATES & SUPABASE MULTI-TENANT SYNC     -->
+  <!-- ======================================================================= -->
   <script type="module" id="mod-store">
     import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -219,7 +975,6 @@
             },
             { onConflict: 'company_id,farm_key' }
           )
-          .eq('company_id', companyId)
           .then(({ error }) => {
             if (error) console.warn('farm_pay_rates upsert warning:', error.message);
           });
@@ -231,9 +986,8 @@
         return Number(Number(customPay).toFixed(2));
       }
       const savedFarmPay = getSavedFarmRate(farmName);
-      if (savedFarmPay !== null) {
-        return savedFarmPay;
-      }
+      if (savedFarmPay !== null) return savedFarmPay;
+
       const m = Math.max(1, Number(miles) || 50);
       if (appState.payMode === 'load') {
         if (m < 60) return Number(appState.rates.flatShort) || 145;
@@ -355,12 +1109,11 @@
     export async function fetchTenantDataFromSupabase() {
       const companyId = requireActiveCompanyId();
       if (!companyId) {
-        updateSyncIndicator('Sign In for Cloud Sync', 'bg-amber-400');
+        updateSyncIndicator('Local / Ready', 'bg-amber-400');
         return false;
       }
 
       try {
-        // 1. Read company settings strictly scoped by company_id
         const { data: companyRow, error: compErr } = await supabase
           .from('companies')
           .select('id, name, dispatcher_pin, pay_mode, rates')
@@ -378,7 +1131,6 @@
           updateCompanyBadgeUI();
         }
 
-        // 2. Read drivers strictly scoped by company_id
         const { data: driverRows, error: drvErr } = await supabase
           .from('drivers')
           .select('*')
@@ -390,7 +1142,6 @@
           appState.drivers = driverRows.map(mapDbRowToDriver);
         }
 
-        // 3. Read loads strictly scoped by company_id
         const { data: loadRows, error: loadErr } = await supabase
           .from('loads')
           .select('*')
@@ -402,7 +1153,6 @@
           appState.loads = loadRows.map(mapDbRowToLoad);
         }
 
-        // 4. Read farm_pay_rates strictly scoped by company_id
         const { data: farmRateRows, error: rateErr } = await supabase
           .from('farm_pay_rates')
           .select('farm_key, rate_amount')
@@ -440,13 +1190,12 @@
       }
 
       if (!companyId) {
-        updateSyncIndicator('Saved Locally (No Company ID)', 'bg-amber-400');
+        updateSyncIndicator('Saved Locally', 'bg-amber-400');
         return;
       }
 
       ignoreNextRealtimeEvent = true;
       try {
-        // 1. Update company configuration filtered by company_id
         await supabase
           .from('companies')
           .update({
@@ -458,45 +1207,45 @@
           })
           .eq('id', companyId);
 
-        // 2. Sync drivers filtered by company_id (upsert active + delete removed for this company)
         const driverPayload = appState.drivers.map(d => mapDriverToDbRow(d, companyId));
         if (driverPayload.length > 0) {
-          await supabase
+          const { error: drvUpsertErr } = await supabase
             .from('drivers')
-            .upsert(driverPayload, { onConflict: 'id' })
-            .eq('company_id', companyId);
+            .upsert(driverPayload, { onConflict: 'id' });
+          if (drvUpsertErr) throw drvUpsertErr;
 
           const activeDriverIds = driverPayload.map(d => `"${d.id}"`).join(',');
-          await supabase
+          const { error: drvDelErr } = await supabase
             .from('drivers')
             .delete()
             .eq('company_id', companyId)
             .not('id', 'in', `(${activeDriverIds})`);
+          if (drvDelErr) throw drvDelErr;
         }
 
-        // 3. Sync loads filtered by company_id (upsert active + delete removed for this company)
         const loadPayload = appState.loads.map(l => mapLoadToDbRow(l, companyId));
         if (loadPayload.length > 0) {
-          await supabase
+          const { error: loadUpsertErr } = await supabase
             .from('loads')
-            .upsert(loadPayload, { onConflict: 'id' })
-            .eq('company_id', companyId);
+            .upsert(loadPayload, { onConflict: 'id' });
+          if (loadUpsertErr) throw loadUpsertErr;
 
           const activeLoadIds = loadPayload.map(l => `"${l.id}"`).join(',');
-          await supabase
+          const { error: loadDelErr } = await supabase
             .from('loads')
             .delete()
             .eq('company_id', companyId)
             .not('id', 'in', `(${activeLoadIds})`);
+          if (loadDelErr) throw loadDelErr;
         } else {
-          await supabase
+          const { error: loadClearErr } = await supabase
             .from('loads')
             .delete()
             .eq('company_id', companyId);
+          if (loadClearErr) throw loadClearErr;
         }
 
-        // 4. Upsert master dispatch_states snapshot scoped to company_id
-        await supabase
+        const { error: stateUpsertErr } = await supabase
           .from('dispatch_states')
           .upsert(
             {
@@ -505,8 +1254,8 @@
               updated_at: new Date().toISOString()
             },
             { onConflict: 'company_id' }
-          )
-          .eq('company_id', companyId);
+          );
+        if (stateUpsertErr) throw stateUpsertErr;
 
         updateSyncIndicator('Supabase Tenant Synced', 'bg-emerald-400');
       } catch (err) {
@@ -628,8 +1377,158 @@
     };
   </script>
 
-  <!-- MODULE 3: SMART LOAD BALANCER & SPLIT-TRAILER PAIRING -->
-<!-- ... existing code ... -->
+  <!-- ======================================================================= -->
+  <!-- MODULE 3: SMART LOAD BALANCER & SPLIT-TRAILER PAIRING                   -->
+  <!-- ======================================================================= -->
+  <script type="module" id="mod-balancer">
+    const {
+      WASHOUT_MINUTES,
+      timeToMinutes,
+      getDayNameFromIso,
+      normalizeMoveKey,
+      normalizeSplitKey,
+      countDistinctTrailerLoads,
+      estimateDriveMinutes
+    } = window.__modMath;
+    const { appState } = window.__modStore;
+
+    export function checkDriverEligibilityForLoad(driver, candidateLoad, existingLoadsForDriver) {
+      if (!driver) return { ok: false, reason: 'Invalid driver' };
+      const dayName = getDayNameFromIso(candidateLoad.date);
+      if (Array.isArray(driver.daysOff) && driver.daysOff.includes(dayName)) {
+        return { ok: false, reason: `Off on ${dayName}` };
+      }
+
+      const startMin = timeToMinutes(candidateLoad.pickupTime);
+      let endMin = timeToMinutes(candidateLoad.dropoffTime);
+      if (endMin <= startMin) endMin += 1440;
+
+      if (driver.avoidNight && (startMin >= 1260 || startMin < 240)) {
+        return { ok: false, reason: 'No overnight runs' };
+      }
+
+      if (driver.cutoffTime) {
+        const cutoffMin = timeToMinutes(driver.cutoffTime);
+        const returnHomeMin = endMin + Math.round(estimateDriveMinutes(candidateLoad.miles) * 0.6);
+        if (returnHomeMin > cutoffMin && cutoffMin > 360) {
+          return { ok: false, reason: `Past ${driver.cutoffTime} cutoff` };
+        }
+      }
+
+      const candMove = normalizeMoveKey(candidateLoad.moveNumber);
+      const candSplit = normalizeSplitKey(candidateLoad.splitTag);
+
+      for (const other of existingLoadsForDriver) {
+        if (other.id === candidateLoad.id) continue;
+        if (other.date !== candidateLoad.date) continue;
+
+        // Same-trailer split load (same Move # & Date) rides together without washout conflict
+        if (candMove && candSplit && normalizeMoveKey(other.moveNumber) === candMove && normalizeSplitKey(other.splitTag)) {
+          continue;
+        }
+
+        const oStart = timeToMinutes(other.pickupTime);
+        let oEnd = timeToMinutes(other.dropoffTime);
+        if (oEnd <= oStart) oEnd += 1440;
+
+        const buffer = WASHOUT_MINUTES + 35;
+        if (!(endMin + buffer <= oStart || oEnd + buffer <= startMin)) {
+          return { ok: false, reason: `Schedule/washout overlap with Move #${other.moveNumber || 'run'}` };
+        }
+      }
+
+      return { ok: true, reason: 'Available' };
+    }
+
+    export function autoBalanceIncomingBatch(incomingLoads) {
+      let assignedCount = 0;
+      let overflowCount = 0;
+
+      // Group same-trailer split halves together so they always route to the exact same driver
+      const groups = [];
+      const groupBySplitKey = new Map();
+
+      incomingLoads.forEach(load => {
+        const mv = normalizeMoveKey(load.moveNumber);
+        const sp = normalizeSplitKey(load.splitTag);
+        if (mv && sp) {
+          const gk = `${mv}__${load.date}`;
+          if (!groupBySplitKey.has(gk)) {
+            const grp = [load];
+            groupBySplitKey.set(gk, grp);
+            groups.push(grp);
+          } else {
+            groupBySplitKey.get(gk).push(load);
+          }
+        } else {
+          groups.push([load]);
+        }
+      });
+
+      groups.forEach(group => {
+        const primary = group[0];
+        const mv = normalizeMoveKey(primary.moveNumber);
+        const sp = normalizeSplitKey(primary.splitTag);
+
+        // If the other half of this split load is already assigned on the board, lock to that driver
+        if (mv && sp) {
+          const existingPartner = appState.loads.find(
+            l =>
+              l.driverId &&
+              l.driverId !== 'OVERFLOW_POOL' &&
+              normalizeMoveKey(l.moveNumber) === mv &&
+              l.date === primary.date
+          );
+          if (existingPartner) {
+            group.forEach(item => {
+              item.driverId = existingPartner.driverId;
+              appState.loads.push(item);
+              assignedCount += 1;
+            });
+            return;
+          }
+        }
+
+        const rankedDrivers = appState.drivers
+          .map(drv => {
+            const drvLoads = appState.loads.filter(l => l.driverId === drv.id);
+            const check = checkDriverEligibilityForLoad(drv, primary, drvLoads);
+            const distinctCount = countDistinctTrailerLoads(drvLoads);
+            const totalPay = drvLoads.reduce((sum, l) => sum + (Number(l.pay) || 0), 0);
+            return { drv, check, distinctCount, totalPay };
+          })
+          .filter(entry => entry.check.ok)
+          .sort((a, b) => a.distinctCount - b.distinctCount || a.totalPay - b.totalPay);
+
+        if (rankedDrivers.length > 0) {
+          const chosenDriverId = rankedDrivers[0].drv.id;
+          group.forEach(item => {
+            item.driverId = chosenDriverId;
+            appState.loads.push(item);
+            assignedCount += 1;
+          });
+        } else {
+          group.forEach(item => {
+            item.driverId = 'OVERFLOW_POOL';
+            appState.loads.push(item);
+            overflowCount += 1;
+          });
+        }
+      });
+
+      return { assignedCount, overflowCount };
+    }
+
+    window.__modBalancer = {
+      checkDriverEligibilityForLoad,
+      autoBalanceIncomingBatch
+    };
+  </script>
+
+  <!-- ======================================================================= -->
+  <!-- MODULE 4: MULTIMODAL PDF, IMAGE & AI EXTRACTION ENGINE                  -->
+  <!-- ======================================================================= -->
+  <script type="module" id="mod-extractor">
     const {
       normalizeMoveKey,
       normalizeSplitKey,
@@ -639,7 +1538,503 @@
     const { autoBalanceIncomingBatch } = window.__modBalancer;
 
     let pendingUploadText = '';
-<!-- ... existing code ... -->
+    let pendingUploadImage = null;
+    let pendingPdfPageImages = [];
+    let pendingPdfPageTexts = [];
+    let pendingPdfObjectUrl = null;
+    let pendingPdfFileName = '';
+
+    if (window.pdfjsLib) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    export function toggleOriginalPdfViewer(forceOpen = null) {
+      const panel = document.getElementById('original-pdf-panel');
+      if (!panel) return;
+      const shouldOpen = forceOpen !== null ? forceOpen : panel.classList.contains('hidden');
+      if (shouldOpen) {
+        panel.classList.remove('hidden');
+        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        panel.classList.add('hidden');
+      }
+    }
+
+    export function clearEmailUploadInputs() {
+      pendingUploadText = '';
+      pendingUploadImage = null;
+      pendingPdfPageImages = [];
+      pendingPdfPageTexts = [];
+      const fileInput = document.getElementById('dispatch-file-input');
+      if (fileInput) fileInput.value = '';
+      const badge = document.getElementById('email-upload-badge');
+      if (badge) {
+        badge.classList.add('hidden');
+        badge.classList.remove('flex');
+      }
+    }
+
+    export async function handleEmailFileUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+
+      pendingUploadText = '';
+      pendingUploadImage = null;
+      pendingPdfPageImages = [];
+      pendingPdfPageTexts = [];
+
+      const badge = document.getElementById('email-upload-badge');
+      const fnEl = document.getElementById('email-upload-filename');
+      if (badge && fnEl) {
+        fnEl.textContent = `Loaded: ${file.name}`;
+        badge.classList.remove('hidden');
+        badge.classList.add('flex');
+      }
+
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        try {
+          if (pendingPdfObjectUrl) URL.revokeObjectURL(pendingPdfObjectUrl);
+          pendingPdfObjectUrl = URL.createObjectURL(file);
+          pendingPdfFileName = file.name;
+
+          const headerPdfBtn = document.getElementById('header-view-pdf-btn');
+          if (headerPdfBtn) {
+            headerPdfBtn.classList.remove('hidden');
+            headerPdfBtn.classList.add('inline-flex');
+          }
+          const pdfFnLabel = document.getElementById('original-pdf-filename');
+          if (pdfFnLabel) pdfFnLabel.textContent = `(${file.name})`;
+
+          const iframe = document.getElementById('original-pdf-iframe');
+          const fallbackPagesEl = document.getElementById('original-pdf-pages-fallback');
+          if (iframe) {
+            iframe.src = pendingPdfObjectUrl;
+            iframe.classList.remove('hidden');
+          }
+          if (fallbackPagesEl) fallbackPagesEl.innerHTML = '';
+
+          showToast('Rendering every PDF page for 100% accuracy...', 'info');
+          const arrayBuf = await file.arrayBuffer();
+          const pdfDoc = await window.pdfjsLib.getDocument({ data: arrayBuf }).promise;
+
+          const allPagesText = [];
+          for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+            const page = await pdfDoc.getPage(pageNum);
+
+            // Render high-res page image for Gemini Vision
+            const viewport = page.getViewport({ scale: 2.0 });
+            const canvas = document.createElement('canvas');
+            canvas.width = viewport.width;
+            canvas.height = viewport.height;
+            const ctx = canvas.getContext('2d');
+            await page.render({ canvasContext: ctx, viewport }).promise;
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+            const b64 = dataUrl.split(',')[1];
+            pendingPdfPageImages.push({ pageNum, mimeType: 'image/jpeg', data: b64 });
+
+            if (fallbackPagesEl) {
+              const img = document.createElement('img');
+              img.src = dataUrl;
+              img.className = 'w-full rounded-xl shadow border border-slate-600';
+              fallbackPagesEl.appendChild(img);
+            }
+
+            // Extract text lines ordered top-to-bottom, left-to-right
+            const textContent = await page.getTextContent();
+            const items = textContent.items
+              .filter(it => it.str && it.str.trim())
+              .map(it => ({
+                str: it.str.trim(),
+                x: Math.round(it.transform[4]),
+                y: Math.round(it.transform[5])
+              }))
+              .sort((a, b) => Math.abs(b.y - a.y) > 5 ? b.y - a.y : a.x - b.x);
+
+            const rows = [];
+            let currentRow = [];
+            let lastY = null;
+            items.forEach(it => {
+              if (lastY === null || Math.abs(it.y - lastY) <= 5) {
+                currentRow.push(it.str);
+              } else {
+                rows.push(currentRow.join(' '));
+                currentRow = [it.str];
+              }
+              lastY = it.y;
+            });
+            if (currentRow.length) rows.push(currentRow.join(' '));
+
+            const pageText = rows.join('\n');
+            pendingPdfPageTexts.push(pageText);
+            allPagesText.push(`--- PAGE ${pageNum} ---\n${pageText}`);
+          }
+
+          pendingUploadText = allPagesText.join('\n\n');
+          showToast(`PDF ready (${pdfDoc.numPages} page${pdfDoc.numPages === 1 ? '' : 's'}). Click "Extract Loads (As Draft)".`, 'success');
+        } catch (err) {
+          console.error('PDF read error:', err);
+          showToast('Could not read PDF file. Verify it is not password-protected.', 'error');
+        }
+        return;
+      }
+
+      if (file.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onload = e => {
+          const match = String(e.target.result || '').match(/^data:(.+);base64,(.+)$/);
+          if (match) {
+            pendingUploadImage = { mimeType: match[1], data: match[2] };
+            showToast('Dispatch image ready! Click "Extract Loads (As Draft)".', 'success');
+          }
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
+
+      pendingUploadText = await file.text();
+      showToast('Text dispatch file ready!', 'success');
+    }
+
+    export function loadSampleEmailDispatch() {
+      document.getElementById('dispatch-email-text').value =
+        "Kill Date: 03/27/2026 | Move #48210\n" +
+        "P 05:30 Meadowbrook Swine Farm - 412 Sawmill Rd, Myerstown PA (717-555-0142)\n" +
+        "A 08:30 Clemens Food Group - Hatfield, PA | 210 Market Hogs | 68 mi\n" +
+        "--------------------------------------------------\n" +
+        "Kill Date: 03/27/2026 | Move #48211 | Split NAE\n" +
+        "P 07:00 Cedar Crest Barn #2 - 890 Schaeffer Rd, Lebanon PA\n" +
+        "A 10:15 Clemens Food Group - Hatfield, PA | 105 NAE Hogs | 74 mi\n" +
+        "--------------------------------------------------\n" +
+        "Kill Date: 03/27/2026 | Move #48211 | Split FTR\n" +
+        "P 07:30 Cedar Crest Barn #2 - 890 Schaeffer Rd, Lebanon PA\n" +
+        "A 10:15 Clemens Food Group - Hatfield, PA | 95 FTR Hogs | 74 mi";
+      showToast('Sample dispatch sheet loaded! Click "Extract Loads (As Draft)".', 'info');
+    }
+
+    function normalizeTo24Hr(rawTime, fallback = '06:00') {
+      if (!rawTime) return fallback;
+      const s = String(rawTime).trim().toUpperCase();
+      const ampm = s.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/);
+      if (ampm) {
+        let h = parseInt(ampm[1], 10);
+        const m = ampm[2];
+        if (ampm[3] === 'PM' && h < 12) h += 12;
+        if (ampm[3] === 'AM' && h === 12) h = 0;
+        return `${String(h).padStart(2, '0')}:${m}`;
+      }
+      const plain = s.match(/(\d{1,2}):(\d{2})/);
+      if (plain) {
+        return `${String(Math.min(23, parseInt(plain[1], 10))).padStart(2, '0')}:${plain[2]}`;
+      }
+      return fallback;
+    }
+
+    function normalizeSheetDate(rawDate, fallback = '') {
+      if (!rawDate) return fallback;
+      const s = String(rawDate).trim();
+      const iso = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (iso) {
+        return `${iso[1]}-${String(iso[2]).padStart(2, '0')}-${String(iso[3]).padStart(2, '0')}`;
+      }
+      const mdy = s.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+      if (mdy) {
+        const mm = String(parseInt(mdy[1], 10)).padStart(2, '0');
+        const dd = String(parseInt(mdy[2], 10)).padStart(2, '0');
+        let yyyy = mdy[3] ? (mdy[3].length === 2 ? `20${mdy[3]}` : mdy[3]) : String(new Date().getFullYear());
+        return `${yyyy}-${mm}-${dd}`;
+      }
+      return fallback;
+    }
+
+    async function fetchGeminiWithRetry(url, payload, maxRetries = 3) {
+      let delay = 1000;
+      for (let i = 0; i <= maxRetries; i++) {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.status === 429 || res.status >= 500) {
+          if (i === maxRetries) return res;
+          await new Promise(r => setTimeout(r, delay));
+          delay *= 2;
+          continue;
+        }
+        return res;
+      }
+    }
+
+    function deduplicateAndMergeLoads(rawList) {
+      const byKey = new Map();
+      const splitTagsByMove = new Map();
+
+      rawList.forEach(item => {
+        const mv = normalizeMoveKey(item.moveNumber);
+        const sp = normalizeSplitKey(item.splitTag);
+        if (mv && sp) {
+          if (!splitTagsByMove.has(mv)) splitTagsByMove.set(mv, new Set());
+          splitTagsByMove.get(mv).add(sp);
+        }
+      });
+
+      rawList.forEach((item, idx) => {
+        const mv = normalizeMoveKey(item.moveNumber);
+        let sp = normalizeSplitKey(item.splitTag);
+        const distinctSplits = mv ? splitTagsByMove.get(mv) : null;
+
+        // Only treat as a split load if 2+ distinct split tags exist for that Move #
+        if (!distinctSplits || distinctSplits.size < 2) {
+          sp = '';
+        }
+
+        const compositeKey = mv ? (sp ? `${mv}__${sp}` : mv) : `nomove-${idx}`;
+        if (!byKey.has(compositeKey)) {
+          byKey.set(compositeKey, { ...item, moveNumber: mv || item.moveNumber, splitTag: sp ? item.splitTag : '' });
+        } else {
+          const prev = byKey.get(compositeKey);
+          byKey.set(compositeKey, {
+            ...prev,
+            date: prev.date || item.date,
+            pickupTime: prev.pickupTime || item.pickupTime,
+            dropoffTime: prev.dropoffTime || item.dropoffTime,
+            pickupFarm: prev.pickupFarm && prev.pickupFarm !== 'Pickup Farm' ? prev.pickupFarm : item.pickupFarm,
+            pickupAddress: prev.pickupAddress || item.pickupAddress,
+            farmerPhone: prev.farmerPhone || item.farmerPhone,
+            destination: prev.destination || item.destination,
+            destinationAddress: prev.destinationAddress || item.destinationAddress,
+            livestock: prev.livestock || item.livestock,
+            miles: prev.miles || item.miles,
+            rawClipping: [prev.rawClipping, item.rawClipping].filter(Boolean).join('\n')
+          });
+        }
+      });
+
+      return Array.from(byKey.values());
+    }
+
+    function parseDispatchTextLocally(text) {
+      const blocks = String(text || '')
+        .split(/(?:\r?\n\s*[-._=]{5,}\s*\r?\n|\r?\n\s*--- PAGE \d+ ---\s*\r?\n)/)
+        .map(b => b.trim())
+        .filter(Boolean);
+
+      const results = [];
+      blocks.forEach(block => {
+        const lines = block.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        let moveNumber = '';
+        let date = '';
+        let splitTag = '';
+        let pickupTime = '06:00';
+        let dropoffTime = '09:00';
+        let pickupFarm = '';
+        let pickupAddress = '';
+        let farmerPhone = '';
+        let destination = '';
+        let livestock = 'Market Hogs';
+        let miles = 65;
+
+        lines.forEach(ln => {
+          const mvMatch = ln.match(/(?:Move\s*#?|MV\s*#?)\s*(\d{4,10})/i) || ln.match(/\b(\d{5,8})\b/);
+          if (!moveNumber && mvMatch) moveNumber = mvMatch[1];
+
+          const dt = normalizeSheetDate(ln, '');
+          if (!date && dt) date = dt;
+
+          const spMatch = ln.match(/\b(Split\s+[A-Z0-9]+)\b/i);
+          if (spMatch && !/cull/i.test(spMatch[1])) splitTag = spMatch[1];
+
+          const phMatch = ln.match(/\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}/);
+          if (phMatch && !farmerPhone) farmerPhone = phMatch[0];
+
+          const miMatch = ln.match(/(\d{1,3})\s*(?:mi|miles)\b/i);
+          if (miMatch) miles = parseInt(miMatch[1], 10) || 65;
+
+          if (/^P\b/i.test(ln)) {
+            const tm = ln.match(/(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i);
+            if (tm) pickupTime = normalizeTo24Hr(tm[1], '06:00');
+            const rest = ln.replace(/^P\b\s*(?:\d{1,2}:\d{2}\s*(?:AM|PM)?)?\s*/i, '');
+            const parts = rest.split(' - ');
+            pickupFarm = parts[0]?.trim() || pickupFarm;
+            if (parts[1]) pickupAddress = parts[1].replace(/\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}/, '').trim();
+          } else if (/^A\b/i.test(ln)) {
+            const tm = ln.match(/(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i);
+            if (tm) dropoffTime = normalizeTo24Hr(tm[1], '09:00');
+            const rest = ln.replace(/^A\b\s*(?:\d{1,2}:\d{2}\s*(?:AM|PM)?)?\s*/i, '');
+            const parts = rest.split('|');
+            destination = parts[0]?.trim() || destination;
+            if (parts[1] && !/mi/i.test(parts[1])) livestock = parts[1].trim();
+          }
+        });
+
+        if (moveNumber || pickupFarm || destination) {
+          results.push({
+            moveNumber,
+            splitTag,
+            date,
+            pickupTime,
+            dropoffTime,
+            pickupFarm: pickupFarm || 'Pickup Farm',
+            pickupAddress,
+            farmerPhone,
+            destination: destination || 'Clemens Food Group',
+            destinationAddress: '',
+            livestock,
+            miles,
+            rawClipping: block
+          });
+        }
+      });
+      return results;
+    }
+
+    export async function parseAndAutoDispatchEmail(onExtractionComplete) {
+      const typedText = document.getElementById('dispatch-email-text').value.trim();
+      const combinedText = [pendingUploadText, typedText].filter(Boolean).join('\n\n');
+
+      if (!combinedText && !pendingUploadImage && pendingPdfPageImages.length === 0) {
+        showToast('Upload a PDF/image or paste a dispatch sheet first.', 'error');
+        return;
+      }
+
+      const btn = document.getElementById('extract-dispatch-btn');
+      const spinner = document.getElementById('extract-spinner');
+      const btnText = document.getElementById('extract-btn-text');
+      if (btn) btn.disabled = true;
+      if (spinner) spinner.classList.remove('hidden');
+      if (btnText) btnText.textContent = 'Scanning Every Load...';
+
+      const apiKey = localStorage.getItem('livestock_gemini_key') || '';
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      const systemPrompt = `You are a precision livestock hauling dispatch parser.
+Extract every individual hog/livestock load from the provided dispatch document.
+CRITICAL RULES:
+1. Every load has a Move Number (digits only) and a Kill Date / Load Date. Convert dates like 3/27 or 03/27/26 to YYYY-MM-DD (using current year 2026 if year omitted).
+2. Each load has a P (Pickup farm) row and an A (Arrival/Delivery processing plant) row.
+   - pickupFarm & pickupAddress come ONLY from the P (Pickup) row. Ignore any "other trucks coming to the farm" notes for destination (keep them in rawClipping).
+   - destination & destinationAddress come ONLY from the A (Arrival/Delivery) row.
+3. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").`;
+
+      const responseSchema = {
+        type: 'OBJECT',
+        properties: {
+          loads: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                moveNumber: { type: 'STRING' },
+                splitTag: { type: 'STRING' },
+                date: { type: 'STRING' },
+                pickupTime: { type: 'STRING' },
+                dropoffTime: { type: 'STRING' },
+                pickupFarm: { type: 'STRING' },
+                pickupAddress: { type: 'STRING' },
+                farmerPhone: { type: 'STRING' },
+                destination: { type: 'STRING' },
+                destinationAddress: { type: 'STRING' },
+                livestock: { type: 'STRING' },
+                miles: { type: 'NUMBER' },
+                rawClipping: { type: 'STRING' }
+              },
+              required: ['moveNumber', 'date', 'pickupFarm', 'destination']
+            }
+          }
+        },
+        required: ['loads']
+      };
+
+      let rawExtracted = [];
+
+      try {
+        if (pendingPdfPageImages.length > 0) {
+          for (let i = 0; i < pendingPdfPageImages.length; i++) {
+            const pageImg = pendingPdfPageImages[i];
+            const prevLines = i > 0 ? pendingPdfPageTexts[i - 1].split('\n').slice(-14).join('\n') : '';
+            const nextLines = i + 1 < pendingPdfPageTexts.length ? pendingPdfPageTexts[i + 1].split('\n').slice(0, 14).join('\n') : '';
+
+            const promptText =
+              `Extract all loads shown on Page ${pageImg.pageNum} of ${pendingPdfPageImages.length}.\n` +
+              (prevLines ? `BOTTOM OF PREVIOUS PAGE (for split-page context):\n${prevLines}\n\n` : '') +
+              `PAGE ${pageImg.pageNum} TEXT:\n${pendingPdfPageTexts[i] || ''}\n\n` +
+              (nextLines ? `TOP OF NEXT PAGE (only to finish a load starting at the bottom of Page ${pageImg.pageNum}):\n${nextLines}` : '');
+
+            try {
+              const res = await fetchGeminiWithRetry(endpoint, {
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      { inlineData: { mimeType: pageImg.mimeType, data: pageImg.data } },
+                      { text: promptText }
+                    ]
+                  }
+                ],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: { responseMimeType: 'application/json', responseSchema }
+              });
+              if (res && res.ok) {
+                const json = await res.json();
+                const txt = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (txt) {
+                  const parsed = JSON.parse(txt);
+                  if (Array.isArray(parsed.loads)) rawExtracted.push(...parsed.loads);
+                }
+              }
+            } catch (pageErr) {
+              console.warn(`Page ${pageImg.pageNum} AI scan fallback:`, pageErr);
+            }
+          }
+        } else if (pendingUploadImage || combinedText) {
+          const parts = [];
+          if (pendingUploadImage) {
+            parts.push({ inlineData: { mimeType: pendingUploadImage.mimeType, data: pendingUploadImage.data } });
+          }
+          parts.push({ text: combinedText || 'Extract all livestock dispatch loads from this image.' });
+
+          try {
+            const res = await fetchGeminiWithRetry(endpoint, {
+              contents: [{ role: 'user', parts }],
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              generationConfig: { responseMimeType: 'application/json', responseSchema }
+            });
+            if (res && res.ok) {
+              const json = await res.json();
+              const txt = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+              if (txt) {
+                const parsed = JSON.parse(txt);
+                if (Array.isArray(parsed.loads)) rawExtracted.push(...parsed.loads);
+              }
+            }
+          } catch (aiErr) {
+            console.warn('AI scan fallback to local parser:', aiErr);
+          }
+        }
+
+        if (rawExtracted.length === 0 && combinedText) {
+          rawExtracted = parseDispatchTextLocally(combinedText);
+        }
+
+        const deduped = deduplicateAndMergeLoads(rawExtracted);
+        if (deduped.length === 0) {
+          showToast('No loads found. Check your Gemini API key in "Pay & AI" or verify the dispatch format.', 'error');
+          return;
+        }
+
+        const dateCounts = {};
+        const monthCounts = {};
+        deduped.forEach(item => {
+          const d = normalizeSheetDate(item.date, '') || normalizeSheetDate(item.rawClipping, '');
+          if (d) {
+            dateCounts[d] = (dateCounts[d] || 0) + 1;
+            const ym = d.slice(0, 7);
+            monthCounts[ym] = (monthCounts[ym] || 0) + 1;
+          }
+        });
+        const dominantSheetDate =
+          Object.entries(dateCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+          new Date().toISOString().split('T')[0];
         const dominantYearMonth =
           Object.entries(monthCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ||
           dominantSheetDate.slice(0, 7);
@@ -689,11 +2084,557 @@
         await persistState();
         if (typeof onExtractionComplete === 'function') onExtractionComplete();
         showToast(
-          `Extracted ${normalizedIncoming.length} load${normalizedIncoming.length === 1 ? '' : 's'} as DRAFT (${res.assignedCount} assigned, ${res.overflowCount} Overflow). Review & click "Push Loads to Drivers" when ready!`,
+          `Extracted ${normalizedIncoming.length} load${normalizedIncoming.length === 1 ? '' : 's'} as DRAFT (${res.assignedCount} assigned, ${res.overflowCount} Overflow). Review & click "Push Draft Loads to Drivers" when ready!`,
           'success'
         );
       } catch (err) {
-<!-- ... existing code ... -->
+        console.error('Extraction pipeline error:', err);
+        showToast('Something went wrong scanning the file. Please try again.', 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+        if (spinner) spinner.classList.add('hidden');
+        if (btnText) btnText.textContent = 'Extract Loads (As Draft)';
+      }
+    }
+
+    window.__modExtractor = {
+      toggleOriginalPdfViewer,
+      clearEmailUploadInputs,
+      handleEmailFileUpload,
+      loadSampleEmailDispatch,
+      parseAndAutoDispatchEmail
+    };
+  </script>
+
+  <!-- ======================================================================= -->
+  <!-- MODULE 5: DISPATCHER DASHBOARD, DRAFT PUBLISHING & PAYROLL VIEWS        -->
+  <!-- ======================================================================= -->
+  <script type="module" id="mod-dispatcher">
+    const {
+      formatTime12Hr,
+      formatDisplayDate,
+      countDistinctTrailerLoads,
+      escapeHtml
+    } = window.__modMath;
+    const { appState, uiState } = window.__modStore;
+
+    export function renderDispatcherDashboard() {
+      renderDraftPublishBanner();
+      renderDriverEquityCards();
+      renderOverflowPool();
+      renderDayTabs();
+      renderMasterDispatchBoard();
+      renderCompletedPayrollSection();
+    }
+
+    function renderDraftPublishBanner() {
+      const banner = document.getElementById('draft-publish-banner');
+      const heading = document.getElementById('draft-count-heading');
+      if (!banner || !heading) return;
+
+      const draftCount = appState.loads.filter(l => !l.published).length;
+      if (draftCount > 0) {
+        banner.classList.remove('hidden');
+        banner.classList.add('flex');
+        heading.textContent = `${draftCount} Draft Load${draftCount === 1 ? '' : 's'} Hidden from Drivers`;
+      } else {
+        banner.classList.add('hidden');
+        banner.classList.remove('flex');
+      }
+    }
+
+    function renderDriverEquityCards() {
+      const grid = document.getElementById('driver-equity-grid');
+      if (!grid) return;
+      grid.innerHTML = '';
+
+      appState.drivers.forEach(drv => {
+        const drvLoads = appState.loads.filter(l => l.driverId === drv.id);
+        const trailerLoadCount = countDistinctTrailerLoads(drvLoads);
+        const totalPay = drvLoads.reduce((sum, l) => sum + (Number(l.pay) || 0), 0);
+        const isSelected = uiState.selectedDriverFilterId === drv.id;
+
+        const card = document.createElement('div');
+        card.onclick = () => selectDriverFilter(isSelected ? 'ALL' : drv.id);
+        card.className = `rounded-2xl p-4 border-2 transition cursor-pointer ${
+          isSelected
+            ? 'bg-amber-50 border-haul-amber shadow-sm'
+            : 'bg-white border-slate-200 hover:border-slate-300'
+        }`;
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-extrabold text-slate-900 truncate">${escapeHtml(drv.name)}</span>
+            <span class="text-xs font-black px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800">
+              ${trailerLoadCount} Load${trailerLoadCount === 1 ? '' : 's'}
+            </span>
+          </div>
+          <div class="mt-2 flex items-baseline justify-between">
+            <span class="text-lg font-black text-emerald-700">$${totalPay.toFixed(2)}</span>
+            <span class="text-[11px] font-semibold text-slate-500">
+              ${drv.daysOff?.length ? `Off: ${drv.daysOff.join(',')}` : 'Full Week'}
+            </span>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    function renderOverflowPool() {
+      const section = document.getElementById('overflow-pool-section');
+      const grid = document.getElementById('overflow-cards-grid');
+      const badge = document.getElementById('overflow-count-badge');
+      const toggleBtn = document.getElementById('overflow-toggle-btn');
+      if (!section || !grid) return;
+
+      const overflowLoads = appState.loads.filter(l => !l.driverId || l.driverId === 'OVERFLOW_POOL');
+      if (overflowLoads.length === 0) {
+        section.classList.add('hidden');
+        return;
+      }
+
+      section.classList.remove('hidden');
+      if (badge) badge.textContent = String(overflowLoads.length);
+      if (toggleBtn) toggleBtn.textContent = uiState.isOverflowCollapsed ? 'Expand' : 'Collapse';
+
+      if (uiState.isOverflowCollapsed) {
+        grid.classList.add('hidden');
+        return;
+      }
+      grid.classList.remove('hidden');
+      grid.innerHTML = '';
+      overflowLoads.forEach(load => grid.appendChild(buildLoadCardElement(load)));
+    }
+
+    function renderDayTabs() {
+      const container = document.getElementById('day-filter-tabs');
+      if (!container) return;
+      const dates = Array.from(new Set(appState.loads.map(l => l.date).filter(Boolean))).sort();
+      const tabs = [{ key: 'ALL', label: 'All Days' }, ...dates.map(d => ({ key: d, label: formatDisplayDate(d) }))];
+
+      container.innerHTML = tabs
+        .map(t => {
+          const active = uiState.selectedDayFilter === t.key;
+          return `<button type="button" onclick="selectDayFilter('${t.key}')" class="px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+            active ? 'bg-haul-amber text-slate-950' : 'bg-white/10 hover:bg-white/20 text-white'
+          }">${escapeHtml(t.label)}</button>`;
+        })
+        .join('');
+    }
+
+    function renderMasterDispatchBoard() {
+      const grid = document.getElementById('master-board-grid');
+      const emptyEl = document.getElementById('master-board-empty');
+      const subEl = document.getElementById('board-filter-subtitle');
+      if (!grid || !emptyEl) return;
+
+      let filtered = [...appState.loads];
+      if (uiState.selectedDriverFilterId !== 'ALL') {
+        filtered = filtered.filter(l => l.driverId === uiState.selectedDriverFilterId);
+      }
+      if (uiState.selectedDayFilter !== 'ALL') {
+        filtered = filtered.filter(l => l.date === uiState.selectedDayFilter);
+      }
+
+      filtered.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
+
+      if (subEl) {
+        const drvName =
+          uiState.selectedDriverFilterId === 'ALL'
+            ? 'All Drivers'
+            : appState.drivers.find(d => d.id === uiState.selectedDriverFilterId)?.name || 'Driver';
+        const dayName = uiState.selectedDayFilter === 'ALL' ? 'All Days' : formatDisplayDate(uiState.selectedDayFilter);
+        subEl.textContent = `${drvName} • ${dayName} (${filtered.length} clipping${filtered.length === 1 ? '' : 's'})`;
+      }
+
+      grid.innerHTML = '';
+      if (filtered.length === 0) {
+        emptyEl.classList.remove('hidden');
+        return;
+      }
+      emptyEl.classList.add('hidden');
+      filtered.forEach(load => grid.appendChild(buildLoadCardElement(load)));
+    }
+
+    function buildLoadCardElement(load) {
+      const card = document.createElement('div');
+      card.className = `rounded-2xl border-2 p-4 flex flex-col justify-between space-y-3 transition ${
+        load.completed
+          ? 'bg-emerald-50/70 border-emerald-300'
+          : !load.published
+          ? 'bg-amber-50/40 border-amber-300'
+          : 'bg-white border-slate-200'
+      }`;
+
+      const driverOptions = [
+        `<option value="OVERFLOW_POOL" ${!load.driverId || load.driverId === 'OVERFLOW_POOL' ? 'selected' : ''}>-- Unassigned / Overflow --</option>`,
+        ...appState.drivers.map(
+          d => `<option value="${d.id}" ${d.id === load.driverId ? 'selected' : ''}>${escapeHtml(d.name)}</option>`
+        )
+      ].join('');
+
+      card.innerHTML = `
+        <div class="space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-1.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="bg-haul-navy text-white text-xs font-black px-2.5 py-0.5 rounded-md">
+                Move #${escapeHtml(load.moveNumber || 'N/A')}
+              </span>
+              <span class="text-xs font-extrabold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
+                ${escapeHtml(formatDisplayDate(load.date))}
+              </span>
+              ${
+                load.splitTag
+                  ? `<span class="bg-purple-100 text-purple-900 border border-purple-300 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">SPLIT LOAD (${escapeHtml(load.splitTag)})</span>`
+                  : ''
+              }
+            </div>
+            <div class="flex items-center gap-1">
+              ${
+                load.completed
+                  ? '<span class="bg-emerald-700 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Completed</span>'
+                  : load.published
+                  ? '<span class="bg-blue-100 text-blue-900 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Live</span>'
+                  : '<span class="bg-amber-400 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Draft</span>'
+              }
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-xs">
+            <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+              <div class="flex justify-between font-extrabold text-slate-900">
+                <span>P: ${escapeHtml(load.pickupFarm)}</span>
+                <span class="text-haul-amber">${escapeHtml(formatTime12Hr(load.pickupTime))}</span>
+              </div>
+              ${load.pickupAddress ? `<div class="text-slate-500 mt-0.5">${escapeHtml(load.pickupAddress)}</div>` : ''}
+            </div>
+            <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+              <div class="flex justify-between font-extrabold text-slate-900">
+                <span>A: ${escapeHtml(load.destination)}</span>
+                <span class="text-emerald-700">${escapeHtml(formatTime12Hr(load.dropoffTime))}</span>
+              </div>
+              ${load.destinationAddress ? `<div class="text-slate-500 mt-0.5">${escapeHtml(load.destinationAddress)}</div>` : ''}
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between text-xs pt-1">
+            <span class="font-semibold text-slate-600">${escapeHtml(load.livestock || 'Market Hogs')} &bull; ${load.miles} mi</span>
+            <span class="font-black text-base text-emerald-800">$${Number(load.pay || 0).toFixed(2)}</span>
+          </div>
+        </div>
+
+        <div class="pt-2 border-t border-slate-200 space-y-2">
+          <select
+            onchange="reassignLoad('${load.id}', this.value)"
+            class="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-extrabold text-slate-900 focus:border-haul-navy focus:outline-none"
+          >
+            ${driverOptions}
+          </select>
+
+          <div class="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+            <button
+              type="button"
+              onclick="toggleSingleLoadPublish('${load.id}')"
+              class="px-2.5 py-1.5 rounded-lg font-bold border transition cursor-pointer ${
+                load.published
+                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                  : 'bg-emerald-700 hover:bg-emerald-800 text-white border-emerald-700'
+              }"
+            >
+              ${load.published ? 'Unpublish' : 'Push Live'}
+            </button>
+            <div class="flex items-center gap-1.5">
+              ${
+                load.completed
+                  ? `<button type="button" onclick="reopenCompletedLoad('${load.id}')" class="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold cursor-pointer">Reopen</button>`
+                  : ''
+              }
+              <button
+                type="button"
+                onclick="openLoadModal('${load.id}')"
+                class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold cursor-pointer"
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                onclick="requestDeleteLoadVerification('${load.id}')"
+                class="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      return card;
+    }
+
+    export function renderCompletedPayrollSection() {
+      const container = document.getElementById('completed-payroll-container');
+      const filterSelect = document.getElementById('payroll-driver-filter');
+      if (!container) return;
+
+      if (filterSelect) {
+        const currentVal = filterSelect.value || 'ALL';
+        filterSelect.innerHTML =
+          `<option value="ALL" class="text-slate-900">All Drivers</option>` +
+          appState.drivers
+            .map(d => `<option value="${d.id}" class="text-slate-900" ${d.id === currentVal ? 'selected' : ''}>${escapeHtml(d.name)}</option>`)
+            .join('');
+      }
+
+      const selectedDriverId = filterSelect ? filterSelect.value : 'ALL';
+      const completedLoads = appState.loads.filter(l => l.completed);
+
+      if (completedLoads.length === 0) {
+        container.innerHTML = `<p class="text-sm text-slate-500 font-semibold text-center py-6">No completed loads yet. When drivers tap "Completed" on their phone portal, their pay records appear here.</p>`;
+        return;
+      }
+
+      const driversToShow =
+        selectedDriverId === 'ALL'
+          ? appState.drivers
+          : appState.drivers.filter(d => d.id === selectedDriverId);
+
+      container.innerHTML = '';
+      driversToShow.forEach(drv => {
+        const drvCompleted = completedLoads.filter(l => l.driverId === drv.id);
+        if (drvCompleted.length === 0) return;
+        const totalPay = drvCompleted.reduce((s, l) => s + (Number(l.pay) || 0), 0);
+        const trailerRuns = countDistinctTrailerLoads(drvCompleted);
+
+        const block = document.createElement('div');
+        block.className = 'border border-slate-200 rounded-2xl overflow-hidden';
+        block.innerHTML = `
+          <div class="bg-slate-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
+            <div>
+              <span class="font-black text-slate-900 text-base">${escapeHtml(drv.name)}</span>
+              <span class="text-xs font-bold text-slate-600 ml-2">(${trailerRuns} completed run${trailerRuns === 1 ? '' : 's'})</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="font-black text-lg text-emerald-800">$${totalPay.toFixed(2)}</span>
+              <button
+                type="button"
+                onclick="printDriverPayrollSheet('${drv.id}')"
+                class="no-print bg-haul-navy hover:bg-haul-navyLight text-white font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer"
+              >
+                Print ${escapeHtml(drv.name.split(' ')[0])}'s Pay
+              </button>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-extrabold">
+                <tr>
+                  <th class="py-2 px-3">Date</th>
+                  <th class="py-2 px-3">Move #</th>
+                  <th class="py-2 px-3">Pickup Farm &rarr; Drop-Off</th>
+                  <th class="py-2 px-3 text-right">Miles</th>
+                  <th class="py-2 px-3 text-right">Pay</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200">
+                ${drvCompleted
+                  .map(
+                    l => `
+                  <tr>
+                    <td class="py-2 px-3 font-bold">${escapeHtml(formatDisplayDate(l.date))}</td>
+                    <td class="py-2 px-3 font-extrabold">#${escapeHtml(l.moveNumber)} ${l.splitTag ? `(${escapeHtml(l.splitTag)})` : ''}</td>
+                    <td class="py-2 px-3">${escapeHtml(l.pickupFarm)} &rarr; ${escapeHtml(l.destination)}</td>
+                    <td class="py-2 px-3 text-right">${l.miles} mi</td>
+                    <td class="py-2 px-3 text-right font-extrabold text-emerald-800">$${Number(l.pay || 0).toFixed(2)}</td>
+                  </tr>
+                `
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+        container.appendChild(block);
+      });
+    }
+
+    export function selectDriverFilter(driverId) {
+      uiState.selectedDriverFilterId = driverId;
+      renderDispatcherDashboard();
+    }
+
+    export function selectDayFilter(dayKey) {
+      uiState.selectedDayFilter = dayKey;
+      renderDispatcherDashboard();
+    }
+
+    export function toggleOverflowSection() {
+      uiState.isOverflowCollapsed = !uiState.isOverflowCollapsed;
+      renderOverflowPool();
+    }
+
+    window.__modDispatcher = {
+      renderDispatcherDashboard,
+      renderCompletedPayrollSection,
+      selectDriverFilter,
+      selectDayFilter,
+      toggleOverflowSection
+    };
+  </script>
+
+  <!-- ======================================================================= -->
+  <!-- MODULE 6: DRIVER PRIVATE PHONE PORTAL                                   -->
+  <!-- ======================================================================= -->
+  <script type="module" id="mod-driver-portal">
+    const {
+      formatTime12Hr,
+      formatDisplayDate,
+      countDistinctTrailerLoads,
+      escapeHtml
+    } = window.__modMath;
+    const { appState, uiState } = window.__modStore;
+
+    export function renderDriverPrivatePortal() {
+      const driver = appState.drivers.find(d => d.id === uiState.session.driverId);
+      if (!driver) return;
+
+      const nameEl = document.getElementById('portal-driver-name');
+      const statsEl = document.getElementById('portal-driver-stats');
+      const listEl = document.getElementById('driver-portal-loads-list');
+      if (!nameEl || !listEl) return;
+
+      nameEl.textContent = driver.name;
+
+      // Drivers ONLY see loads that have been published by Dispatch
+      const myLoads = appState.loads
+        .filter(l => l.driverId === driver.id && l.published)
+        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
+
+      const trailerCount = countDistinctTrailerLoads(myLoads);
+      const totalPay = myLoads.reduce((sum, l) => sum + (Number(l.pay) || 0), 0);
+      if (statsEl) {
+        statsEl.textContent = `${trailerCount} assigned run${trailerCount === 1 ? '' : 's'} • $${totalPay.toFixed(2)} est. pay`;
+      }
+
+      listEl.innerHTML = '';
+      if (myLoads.length === 0) {
+        listEl.innerHTML = `
+          <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center">
+            <p class="font-extrabold text-slate-800">No published loads assigned yet.</p>
+            <p class="text-xs text-slate-500 mt-1">Your schedule will update automatically as soon as Dispatch pushes loads live.</p>
+          </div>
+        `;
+        return;
+      }
+
+      myLoads.forEach(load => {
+        const pickupMapQuery = encodeURIComponent(load.pickupAddress || load.pickupFarm || '');
+        const dropoffMapQuery = encodeURIComponent(load.destinationAddress || load.destination || '');
+
+        const card = document.createElement('div');
+        card.className = `rounded-2xl border-2 p-5 shadow-xs space-y-4 ${
+          load.completed ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-slate-200'
+        }`;
+
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2">
+              <span class="bg-haul-navy text-white text-xs font-black px-3 py-1 rounded-lg">
+                Move #${escapeHtml(load.moveNumber || 'N/A')}
+              </span>
+              <span class="text-sm font-extrabold text-slate-800">${escapeHtml(formatDisplayDate(load.date))}</span>
+              ${
+                load.splitTag
+                  ? `<span class="bg-purple-100 text-purple-900 border border-purple-300 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase">SPLIT (${escapeHtml(load.splitTag)})</span>`
+                  : ''
+              }
+            </div>
+            <span class="font-black text-lg text-emerald-800">$${Number(load.pay || 0).toFixed(2)}</span>
+          </div>
+
+          <div class="space-y-3 text-sm">
+            <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-black uppercase text-haul-amber">Pickup (P)</span>
+                <span class="font-black text-slate-900">${escapeHtml(formatTime12Hr(load.pickupTime))}</span>
+              </div>
+              <div class="font-extrabold text-slate-900 text-base">${escapeHtml(load.pickupFarm)}</div>
+              ${load.pickupAddress ? `<div class="text-xs text-slate-600">${escapeHtml(load.pickupAddress)}</div>` : ''}
+              <div class="pt-1.5 flex flex-wrap gap-2">
+                <a href="https://www.google.com/maps/search/?api=1&query=${pickupMapQuery}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 bg-blue-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg">
+                  Navigate to Farm
+                </a>
+                ${
+                  load.farmerPhone
+                    ? `<a href="tel:${escapeHtml(load.farmerPhone)}" class="inline-flex items-center gap-1 bg-slate-200 text-slate-900 text-xs font-bold px-3 py-1.5 rounded-lg">Call Farmer</a>`
+                    : ''
+                }
+              </div>
+            </div>
+
+            <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-black uppercase text-emerald-700">Delivery (A)</span>
+                <span class="font-black text-slate-900">${escapeHtml(formatTime12Hr(load.dropoffTime))}</span>
+              </div>
+              <div class="font-extrabold text-slate-900 text-base">${escapeHtml(load.destination)}</div>
+              ${load.destinationAddress ? `<div class="text-xs text-slate-600">${escapeHtml(load.destinationAddress)}</div>` : ''}
+              <div class="pt-1.5">
+                <a href="https://www.google.com/maps/search/?api=1&query=${dropoffMapQuery}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">
+                  Navigate to Plant
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <div class="text-xs text-slate-600 font-semibold flex items-center justify-between">
+            <span>Livestock: <strong class="text-slate-900">${escapeHtml(load.livestock || 'Market Hogs')}</strong></span>
+            <span>${load.miles} loaded miles</span>
+          </div>
+
+          ${
+            load.rawClipping
+              ? `<details class="text-xs bg-slate-100 rounded-xl p-3 border border-slate-200">
+                  <summary class="font-extrabold text-slate-700 cursor-pointer">View Dispatch Clipping / Notes</summary>
+                  <pre class="mt-2 whitespace-pre-wrap font-sans text-slate-600">${escapeHtml(load.rawClipping)}</pre>
+                </details>`
+              : ''
+          }
+
+          <div class="pt-1">
+            ${
+              load.completed
+                ? `<div class="flex items-center justify-between gap-2 bg-emerald-100 border border-emerald-300 text-emerald-950 px-4 py-3 rounded-xl font-extrabold text-sm">
+                    <span>Completed &amp; Sent to Payroll</span>
+                    <span class="text-xs bg-emerald-800 text-white px-2.5 py-0.5 rounded-full">Locked</span>
+                  </div>`
+                : `<button
+                    type="button"
+                    onclick="markLoadCompletedByDriver('${load.id}')"
+                    class="w-full bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white font-black text-base py-3.5 px-5 rounded-xl shadow-sm transition cursor-pointer"
+                  >
+                    Completed
+                  </button>`
+            }
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+    }
+
+    window.__modDriverPortal = {
+      renderDriverPrivatePortal
+    };
+  </script>
+
+  <!-- ======================================================================= -->
+  <!-- MODULE 7: AUTH, MODALS & GLOBAL EVENT BRIDGE                            -->
+  <!-- ======================================================================= -->
+  <script type="module" id="mod-main">
+    const {
+      DAY_NAMES,
+      normalizeMoveKey,
+      normalizeSplitKey,
+      escapeHtml,
+      showToast
+    } = window.__modMath;
     const {
       supabase,
       appState,
@@ -709,15 +2650,45 @@
       persistState,
       initCloudSync
     } = window.__modStore;
+    const { autoBalanceIncomingBatch } = window.__modBalancer;
     const {
       toggleOriginalPdfViewer,
-<!-- ... existing code ... -->
+      clearEmailUploadInputs,
+      handleEmailFileUpload,
+      loadSampleEmailDispatch,
+      parseAndAutoDispatchEmail
+    } = window.__modExtractor;
+    const {
+      renderDispatcherDashboard,
+      renderCompletedPayrollSection,
+      selectDriverFilter,
+      selectDayFilter,
+      toggleOverflowSection
+    } = window.__modDispatcher;
+    const { renderDriverPrivatePortal } = window.__modDriverPortal;
+
+    function populateLoginDriverDropdown() {
+      const sel = document.getElementById('login-driver-select');
+      if (!sel) return;
+      sel.innerHTML = appState.drivers
+        .map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`)
+        .join('');
+      prefillDriverHint();
+    }
+
+    function prefillDriverHint() {
+      const sel = document.getElementById('login-driver-select');
+      const hint = document.getElementById('driver-pin-hint');
+      if (!sel || !hint) return;
+      const drv = appState.drivers.find(d => d.id === sel.value);
+      hint.textContent = drv ? `PIN hint: ${drv.pin}` : '';
+    }
+
     function checkUrlDirectDriverLogin() {
       const params = new URLSearchParams(window.location.search);
       const companyParam = params.get('company');
-      if (companyParam) {
-        setActiveCompanyId(companyParam);
-      }
+      if (companyParam) setActiveCompanyId(companyParam);
+
       const driverParam = params.get('driver');
       if (driverParam) {
         const drv = appState.drivers.find(d => d.id === driverParam);
@@ -820,7 +2791,293 @@
     }
 
     function loginAsDispatcher() {
-<!-- ... existing code ... -->
+      const entered = document.getElementById('dispatcher-pin-input').value.trim();
+      if (entered !== String(appState.dispatcherPin)) {
+        showToast('Incorrect Dispatcher PIN.', 'error');
+        return;
+      }
+      uiState.session = { role: 'dispatcher', driverId: null };
+      document.getElementById('dispatcher-pin-input').value = '';
+      switchActiveView('dispatcher');
+    }
+
+    function loginAsDriver() {
+      const driverId = document.getElementById('login-driver-select').value;
+      const enteredPin = document.getElementById('driver-pin-input').value.trim();
+      const drv = appState.drivers.find(d => d.id === driverId);
+      if (!drv) {
+        showToast('Please select a driver.', 'error');
+        return;
+      }
+      if (enteredPin !== String(drv.pin)) {
+        showToast('Incorrect Driver PIN.', 'error');
+        return;
+      }
+      uiState.session = { role: 'driver', driverId: drv.id };
+      document.getElementById('driver-pin-input').value = '';
+      switchActiveView('driver');
+    }
+
+    function logoutSession() {
+      uiState.session = { role: null, driverId: null };
+      switchActiveView('login');
+    }
+
+    function switchActiveView(viewName) {
+      document.getElementById('login-view').classList.add('hidden');
+      document.getElementById('dispatcher-view').classList.add('hidden');
+      document.getElementById('driver-portal-view').classList.add('hidden');
+
+      const dispHeader = document.getElementById('dispatcher-header-actions');
+      const drvHeader = document.getElementById('driver-header-actions');
+      dispHeader.classList.add('hidden');
+      dispHeader.classList.remove('flex');
+      drvHeader.classList.add('hidden');
+      drvHeader.classList.remove('flex');
+
+      if (viewName === 'dispatcher') {
+        document.getElementById('dispatcher-view').classList.remove('hidden');
+        dispHeader.classList.remove('hidden');
+        dispHeader.classList.add('flex');
+        renderDispatcherDashboard();
+      } else if (viewName === 'driver') {
+        document.getElementById('driver-portal-view').classList.remove('hidden');
+        drvHeader.classList.remove('hidden');
+        drvHeader.classList.add('flex');
+        renderDriverPrivatePortal();
+      } else {
+        document.getElementById('login-view').classList.remove('hidden');
+        populateLoginDriverDropdown();
+      }
+    }
+
+    function refreshActiveView() {
+      if (uiState.session.role === 'dispatcher') renderDispatcherDashboard();
+      else if (uiState.session.role === 'driver') renderDriverPrivatePortal();
+      else populateLoginDriverDropdown();
+    }
+
+    // Draft / Live Publishing Controls
+    async function publishAllDraftLoads() {
+      let count = 0;
+      appState.loads.forEach(l => {
+        if (!l.published) {
+          l.published = true;
+          count += 1;
+        }
+      });
+      await persistState();
+      renderDispatcherDashboard();
+      showToast(`Pushed ${count} load${count === 1 ? '' : 's'} live to Driver Portals!`, 'success');
+    }
+
+    async function toggleSingleLoadPublish(loadId) {
+      const target = appState.loads.find(l => l.id === loadId);
+      if (!target) return;
+      const nextPub = !target.published;
+      const mv = normalizeMoveKey(target.moveNumber);
+      const sp = normalizeSplitKey(target.splitTag);
+
+      // Keep same-trailer split halves synced
+      appState.loads.forEach(l => {
+        if (l.id === loadId || (mv && sp && normalizeMoveKey(l.moveNumber) === mv && l.date === target.date)) {
+          l.published = nextPub;
+        }
+      });
+      await persistState();
+      renderDispatcherDashboard();
+      showToast(nextPub ? 'Load pushed live to driver portal!' : 'Load moved back to Draft.', 'info');
+    }
+
+    // Driver Completion & Dispatcher Reopen
+    async function markLoadCompletedByDriver(loadId) {
+      const target = appState.loads.find(l => l.id === loadId);
+      if (!target) return;
+      const nowIso = new Date().toISOString();
+      const mv = normalizeMoveKey(target.moveNumber);
+      const sp = normalizeSplitKey(target.splitTag);
+
+      appState.loads.forEach(l => {
+        if (l.id === loadId || (mv && sp && normalizeMoveKey(l.moveNumber) === mv && l.date === target.date)) {
+          l.completed = true;
+          l.completedAt = nowIso;
+        }
+      });
+      await persistState();
+      renderDriverPrivatePortal();
+      showToast('Load marked Completed and sent to Dispatch Payroll!', 'success');
+    }
+
+    async function reopenCompletedLoad(loadId) {
+      if (uiState.session.role !== 'dispatcher') return;
+      const target = appState.loads.find(l => l.id === loadId);
+      if (!target) return;
+      target.completed = false;
+      target.completedAt = null;
+      await persistState();
+      renderDispatcherDashboard();
+      showToast('Load reopened.', 'info');
+    }
+
+    async function reassignLoad(loadId, newDriverId) {
+      const target = appState.loads.find(l => l.id === loadId);
+      if (!target) return;
+      const mv = normalizeMoveKey(target.moveNumber);
+      const sp = normalizeSplitKey(target.splitTag);
+
+      // Keep both split halves on the same trailer/driver
+      appState.loads.forEach(l => {
+        if (l.id === loadId || (mv && sp && normalizeMoveKey(l.moveNumber) === mv && l.date === target.date)) {
+          l.driverId = newDriverId;
+        }
+      });
+      await persistState();
+      renderDispatcherDashboard();
+      showToast('Driver assignment updated.', 'info');
+    }
+
+    async function rebalanceExistingWeek() {
+      const activeToBalance = appState.loads.filter(l => !l.completed);
+      const completedKeep = appState.loads.filter(l => l.completed);
+      appState.loads = [...completedKeep];
+      const res = autoBalanceIncomingBatch(activeToBalance);
+      await persistState();
+      renderDispatcherDashboard();
+      showToast(`Re-balanced ${res.assignedCount} loads across available drivers (${res.overflowCount} Overflow).`, 'success');
+    }
+
+    // Two-Step Delete Verification (Dispatcher Only)
+    function requestDeleteLoadVerification(loadId) {
+      if (uiState.session.role !== 'dispatcher') return;
+      const load = appState.loads.find(l => l.id === loadId);
+      if (!load) return;
+
+      uiState.pendingDeleteAction = { type: 'SINGLE_LOAD', loadId };
+      document.getElementById('delete-modal-title').textContent = `Delete Move #${load.moveNumber || 'Load'}?`;
+      document.getElementById('delete-modal-summary').textContent =
+        `Are you sure you want to permanently delete Move #${load.moveNumber || 'N/A'} (${load.pickupFarm} -> ${load.destination})? This cannot be undone.`;
+      document.getElementById('delete-modal-pin-wrapper').classList.add('hidden');
+      document.getElementById('two-step-delete-modal').classList.remove('hidden');
+    }
+
+    function requestClearWeekVerification() {
+      if (uiState.session.role !== 'dispatcher') return;
+      uiState.pendingDeleteAction = { type: 'CLEAR_WEEK' };
+      document.getElementById('delete-modal-title').textContent = 'Clear Entire Weekly Schedule?';
+      document.getElementById('delete-modal-summary').textContent =
+        `This will permanently delete all ${appState.loads.length} loads on the board.`;
+      document.getElementById('delete-confirm-pin-input').value = '';
+      document.getElementById('delete-modal-pin-wrapper').classList.remove('hidden');
+      document.getElementById('two-step-delete-modal').classList.remove('hidden');
+    }
+
+    function closeTwoStepDeleteModal() {
+      uiState.pendingDeleteAction = null;
+      document.getElementById('two-step-delete-modal').classList.add('hidden');
+    }
+
+    async function executeConfirmedDelete() {
+      if (uiState.session.role !== 'dispatcher' || !uiState.pendingDeleteAction) return;
+
+      if (uiState.pendingDeleteAction.type === 'SINGLE_LOAD') {
+        const targetId = uiState.pendingDeleteAction.loadId;
+        appState.loads = appState.loads.filter(l => l.id !== targetId);
+        await persistState();
+        closeTwoStepDeleteModal();
+        renderDispatcherDashboard();
+        showToast('Load permanently deleted.', 'info');
+      } else if (uiState.pendingDeleteAction.type === 'CLEAR_WEEK') {
+        const pinVal = document.getElementById('delete-confirm-pin-input').value.trim();
+        if (pinVal !== String(appState.dispatcherPin)) {
+          showToast('Incorrect Dispatcher PIN.', 'error');
+          return;
+        }
+        appState.loads = [];
+        await persistState();
+        closeTwoStepDeleteModal();
+        renderDispatcherDashboard();
+        showToast('Weekly schedule cleared.', 'info');
+      }
+    }
+
+    // Print Driver Payroll Sheet
+    function printDriverPayrollSheet(driverId) {
+      const sel = document.getElementById('payroll-driver-filter');
+      if (sel && driverId) {
+        sel.value = driverId;
+        renderCompletedPayrollSection();
+      }
+      window.print();
+    }
+
+    // Add / Edit Load Modal
+    function openLoadModal(loadId = null) {
+      const driverSelect = document.getElementById('field-driver');
+      driverSelect.innerHTML =
+        `<option value="OVERFLOW_POOL">-- Unassigned / Overflow --</option>` +
+        appState.drivers.map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
+
+      const existing = loadId ? appState.loads.find(l => l.id === loadId) : null;
+      document.getElementById('load-modal-title').textContent = existing ? `Edit Move #${existing.moveNumber}` : 'Add Manual Load (Draft)';
+      document.getElementById('edit-load-id').value = existing ? existing.id : '';
+      document.getElementById('field-move-number').value = existing ? existing.moveNumber : '';
+      document.getElementById('field-date').value = existing ? existing.date : new Date().toISOString().split('T')[0];
+      document.getElementById('field-driver').value = existing ? existing.driverId : appState.drivers[0]?.id || 'OVERFLOW_POOL';
+      document.getElementById('field-pickup-time').value = existing ? existing.pickupTime : '06:00';
+      document.getElementById('field-dropoff-time').value = existing ? existing.dropoffTime : '09:00';
+      document.getElementById('field-pickup-farm').value = existing ? existing.pickupFarm : '';
+      document.getElementById('field-farmer-phone').value = existing ? existing.farmerPhone : '';
+      document.getElementById('field-pickup-address').value = existing ? existing.pickupAddress : '';
+      document.getElementById('field-destination').value = existing ? existing.destination : 'Clemens Food Group';
+      document.getElementById('field-destination-address').value = existing ? existing.destinationAddress : '';
+      document.getElementById('field-livestock').value = existing ? existing.livestock : 'Market Hogs';
+      document.getElementById('field-miles').value = existing ? existing.miles : 65;
+      document.getElementById('field-custom-pay').value = existing && existing.customPay ? existing.customPay : '';
+      document.getElementById('field-notes').value = existing ? existing.rawClipping : '';
+      onModalFarmOrMilesChange();
+      document.getElementById('load-modal').classList.remove('hidden');
+    }
+
+    function closeLoadModal() {
+      document.getElementById('load-modal').classList.add('hidden');
+    }
+
+    function onModalFarmOrMilesChange() {
+      const farmName = document.getElementById('field-pickup-farm').value.trim();
+      const miles = Number(document.getElementById('field-miles').value) || 65;
+      const hintEl = document.getElementById('farm-rate-memory-hint');
+      const savedRate = getSavedFarmRate(farmName);
+      if (hintEl) {
+        hintEl.textContent = savedRate
+          ? `Saved farm rate: $${savedRate.toFixed(2)}`
+          : `Auto rate: $${calculateLoadPay(miles, farmName, null).toFixed(2)}`;
+      }
+    }
+
+    async function saveLoadFromModal() {
+      const editId = document.getElementById('edit-load-id').value;
+      const existingLoad = editId ? appState.loads.find(l => l.id === editId) : null;
+
+      const moveNumber = normalizeMoveKey(document.getElementById('field-move-number').value) || document.getElementById('field-move-number').value.trim();
+      const date = document.getElementById('field-date').value || new Date().toISOString().split('T')[0];
+      const driverId = document.getElementById('field-driver').value || 'OVERFLOW_POOL';
+      const pickupTime = document.getElementById('field-pickup-time').value || '06:00';
+      const dropoffTime = document.getElementById('field-dropoff-time').value || '09:00';
+      const farmName = document.getElementById('field-pickup-farm').value.trim() || 'Pickup Farm';
+      const farmerPhone = document.getElementById('field-farmer-phone').value.trim();
+      const pickupAddress = document.getElementById('field-pickup-address').value.trim();
+      const destination = document.getElementById('field-destination').value.trim() || 'Clemens Food Group';
+      const destinationAddress = document.getElementById('field-destination-address').value.trim();
+      const livestock = document.getElementById('field-livestock').value.trim() || 'Market Hogs';
+      const miles = Math.max(1, Number(document.getElementById('field-miles').value) || 65);
+      const rawCustomPay = document.getElementById('field-custom-pay').value;
+      const customPay = rawCustomPay !== '' && Number(rawCustomPay) > 0 ? Number(rawCustomPay) : null;
+      const notesVal = document.getElementById('field-notes').value.trim();
+
+      if (customPay !== null) {
+        saveFarmRateMemory(farmName, customPay);
+      }
+
       const loadObj = {
         id: existingLoad ? existingLoad.id : `load-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         companyId: requireActiveCompanyId() || '',
@@ -846,21 +3103,149 @@
       };
 
       if (existingLoad) {
-<!-- ... existing code ... -->
+        const idx = appState.loads.findIndex(l => l.id === existingLoad.id);
+        if (idx >= 0) appState.loads[idx] = loadObj;
+      } else {
+        appState.loads.push(loadObj);
+      }
+
+      await persistState();
+      closeLoadModal();
+      renderDispatcherDashboard();
+      showToast(existingLoad ? 'Load updated!' : 'Load added as Draft!', 'success');
+    }
+
+    // Driver Roster & Availability Modal
+    function openRosterModal() {
+      renderRosterDriversList();
+      document.getElementById('roster-modal').classList.remove('hidden');
+    }
+
+    function closeRosterModal() {
+      document.getElementById('roster-modal').classList.add('hidden');
+      renderDispatcherDashboard();
+    }
+
+    function renderRosterDriversList() {
+      const container = document.getElementById('roster-drivers-list');
+      if (!container) return;
+      container.innerHTML = '';
+
+      appState.drivers.forEach(drv => {
+        const card = document.createElement('div');
+        card.className = 'border border-slate-200 rounded-2xl p-4 space-y-3 bg-white';
+        const dayButtons = DAY_NAMES.map(day => {
+          const isOff = (drv.daysOff || []).includes(day);
+          return `<button type="button" onclick="toggleDriverDayOff('${drv.id}', '${day}')" class="px-2.5 py-1 rounded-lg text-xs font-extrabold border transition cursor-pointer ${
+            isOff ? 'bg-red-600 text-white border-red-600' : 'bg-slate-100 text-slate-700 border-slate-300'
+          }">${day}</button>`;
+        }).join('');
+
+        card.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="font-extrabold text-slate-900 text-base">${escapeHtml(drv.name)}</span>
+              <span class="text-xs font-bold text-slate-500 ml-2">PIN: ${escapeHtml(drv.pin)}</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="copyDriverInviteLink('${drv.id}')" class="bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                Copy Phone Invite Link
+              </button>
+              ${
+                appState.drivers.length > 1
+                  ? `<button type="button" onclick="removeDriverFromRoster('${drv.id}')" class="text-xs font-bold text-red-600 hover:underline px-2 py-1 cursor-pointer">Remove</button>`
+                  : ''
+              }
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-bold text-slate-500">Days Off (Red = Off):</span>
+            ${dayButtons}
+          </div>
+          <div class="flex flex-wrap items-center gap-4 text-xs pt-1">
+            <label class="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
+              <input type="checkbox" ${drv.avoidNight ? 'checked' : ''} onchange="toggleDriverNightRule('${drv.id}', this.checked)" />
+              <span>Avoid Overnight Runs</span>
+            </label>
+            <div class="flex items-center gap-1.5">
+              <span class="font-bold text-slate-700">Back-By Cutoff:</span>
+              <input type="time" value="${drv.cutoffTime || ''}" onchange="updateDriverCutoff('${drv.id}', this.value)" class="rounded-lg border border-slate-300 px-2 py-1 font-bold" />
+            </div>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    async function addDriverFromModal() {
+      const name = document.getElementById('new-driver-name').value.trim();
+      const pin = document.getElementById('new-driver-pin').value.trim() || '1111';
+      const phone = document.getElementById('new-driver-phone').value.trim();
+      const avoidNight = document.getElementById('new-driver-avoid-night').checked;
+      const cutoffTime = document.getElementById('new-driver-cutoff').value;
+
+      if (!name) {
+        showToast('Enter driver name.', 'error');
+        return;
+      }
+
       appState.drivers.push({
         id: `drv-${Date.now()}`,
         companyId: requireActiveCompanyId() || '',
         name,
         pin,
         phone,
-        email,
+        email: '',
         daysOff: [],
         avoidNight,
         cutoffTime
       });
 
       document.getElementById('new-driver-name').value = '';
-<!-- ... existing code ... -->
+      document.getElementById('new-driver-pin').value = '';
+      document.getElementById('new-driver-phone').value = '';
+      await persistState();
+      renderRosterDriversList();
+      showToast(`Added driver ${name}!`, 'success');
+    }
+
+    async function toggleDriverDayOff(driverId, dayName) {
+      const drv = appState.drivers.find(d => d.id === driverId);
+      if (!drv) return;
+      if (!Array.isArray(drv.daysOff)) drv.daysOff = [];
+      if (drv.daysOff.includes(dayName)) {
+        drv.daysOff = drv.daysOff.filter(d => d !== dayName);
+      } else {
+        drv.daysOff.push(dayName);
+      }
+      await persistState();
+      renderRosterDriversList();
+    }
+
+    async function toggleDriverNightRule(driverId, checked) {
+      const drv = appState.drivers.find(d => d.id === driverId);
+      if (!drv) return;
+      drv.avoidNight = Boolean(checked);
+      await persistState();
+    }
+
+    async function updateDriverCutoff(driverId, cutoffVal) {
+      const drv = appState.drivers.find(d => d.id === driverId);
+      if (!drv) return;
+      drv.cutoffTime = cutoffVal;
+      await persistState();
+    }
+
+    async function removeDriverFromRoster(driverId) {
+      if (appState.drivers.length <= 1) return;
+      appState.drivers = appState.drivers.filter(d => d.id !== driverId);
+      appState.loads.forEach(l => {
+        if (l.driverId === driverId) l.driverId = 'OVERFLOW_POOL';
+      });
+      await persistState();
+      renderRosterDriversList();
+    }
+
     function copyDriverInviteLink(driverId) {
       const drv = appState.drivers.find(d => d.id === driverId);
       if (!drv) return;
@@ -870,8 +3255,29 @@
 
       const ta = document.createElement('textarea');
       ta.value = inviteMsg;
-<!-- ... existing code ... -->
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('Driver phone portal link copied to clipboard!', 'success');
+      } catch (e) {
+        showToast('Could not copy automatically.', 'error');
+      }
+      document.body.removeChild(ta);
+    }
+
+    // Pay Rates & Settings Modal
+    function openSettingsModal() {
+      document.getElementById('setting-pay-mode').value = appState.payMode || 'mile';
       document.getElementById('setting-dispatcher-pin').value = appState.dispatcherPin;
+      document.getElementById('rate-mile-short').value = appState.rates.mileShort;
+      document.getElementById('rate-mile-medium').value = appState.rates.mileMedium;
+      document.getElementById('rate-mile-long').value = appState.rates.mileLong;
+      document.getElementById('rate-flat-short').value = appState.rates.flatShort;
+      document.getElementById('rate-flat-medium').value = appState.rates.flatMedium;
+      document.getElementById('rate-flat-long').value = appState.rates.flatLong;
       document.getElementById('setting-gemini-key').value = localStorage.getItem('livestock_gemini_key') || '';
       document.getElementById('setting-company-id').value = appState.companyId || '';
       document.getElementById('setting-company-name').value = appState.companyName || '';
@@ -879,7 +3285,19 @@
     }
 
     function closeSettingsModal() {
-<!-- ... existing code ... -->
+      document.getElementById('settings-modal').classList.add('hidden');
+    }
+
+    async function saveSettingsFromModal() {
+      appState.payMode = document.getElementById('setting-pay-mode').value;
+      appState.dispatcherPin = document.getElementById('setting-dispatcher-pin').value.trim() || '1234';
+      appState.rates.mileShort = Number(document.getElementById('rate-mile-short').value) || 2.10;
+      appState.rates.mileMedium = Number(document.getElementById('rate-mile-medium').value) || 2.45;
+      appState.rates.mileLong = Number(document.getElementById('rate-mile-long').value) || 2.85;
+      appState.rates.flatShort = Number(document.getElementById('rate-flat-short').value) || 145;
+      appState.rates.flatMedium = Number(document.getElementById('rate-flat-medium').value) || 240;
+      appState.rates.flatLong = Number(document.getElementById('rate-flat-long').value) || 385;
+
       const gemKey = document.getElementById('setting-gemini-key').value.trim();
       localStorage.setItem('livestock_gemini_key', gemKey);
 
@@ -896,19 +3314,59 @@
         }
       });
 
-      persistState();
+      await persistState();
       closeSettingsModal();
       renderDispatcherDashboard();
       showToast('Pay rates & company settings saved!', 'success');
     }
 
+    // Global Window Bindings for HTML Event Handlers
     Object.assign(window, {
       signInSupabaseCompany,
       signUpSupabaseCompany,
       signOutSupabaseCompany,
       loginAsDispatcher,
       loginAsDriver,
-<!-- ... existing code ... -->
+      logoutSession,
+      prefillDriverHint,
+      toggleOriginalPdfViewer,
+      handleEmailFileUpload,
+      clearEmailUploadInputs,
+      loadSampleEmailDispatch,
+      parseAndAutoDispatchEmail: () => parseAndAutoDispatchEmail(renderDispatcherDashboard),
+      rebalanceExistingWeek,
+      publishAllDraftLoads,
+      toggleSingleLoadPublish,
+      markLoadCompletedByDriver,
+      reopenCompletedLoad,
+      reassignLoad,
+      selectDriverFilter,
+      selectDayFilter,
+      toggleOverflowSection,
+      renderCompletedPayrollSection,
+      printDriverPayrollSheet,
+      requestDeleteLoadVerification,
+      requestClearWeekVerification,
+      closeTwoStepDeleteModal,
+      executeConfirmedDelete,
+      openLoadModal,
+      closeLoadModal,
+      onModalFarmOrMilesChange,
+      saveLoadFromModal,
+      openRosterModal,
+      closeRosterModal,
+      addDriverFromModal,
+      toggleDriverDayOff,
+      toggleDriverNightRule,
+      updateDriverCutoff,
+      removeDriverFromRoster,
+      copyDriverInviteLink,
+      openSettingsModal,
+      closeSettingsModal,
+      saveSettingsFromModal
+    });
+
+    // Boot Application
     initCloudSync(async isInitialBoot => {
       populateLoginDriverDropdown();
       await updateSupabaseAuthUI();
