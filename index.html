@@ -1687,14 +1687,14 @@
           for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
             const page = await pdfDoc.getPage(pageNum);
 
-            // Render high-res page image for Gemini Vision
-            const viewport = page.getViewport({ scale: 2.0 });
+            // Render 1.6x scale page image (razor-sharp for tables while keeping 70+ load multi-page payloads compact)
+            const viewport = page.getViewport({ scale: 1.6 });
             const canvas = document.createElement('canvas');
             canvas.width = viewport.width;
             canvas.height = viewport.height;
             const ctx = canvas.getContext('2d');
             await page.render({ canvasContext: ctx, viewport }).promise;
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
             const b64 = dataUrl.split(',')[1];
             pendingPdfPageImages.push({ pageNum, mimeType: 'image/jpeg', data: b64 });
 
@@ -1798,22 +1798,23 @@
     function normalizeSheetDate(rawDate, fallback = '') {
       if (!rawDate) return fallback;
       const s = String(rawDate).trim();
-      const iso = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+      const iso = s.match(/\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/);
       if (iso) {
-        return `${iso[1]}-${String(iso[2]).padStart(2, '0')}-${String(iso[3]).padStart(2, '0')}`;
+        return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
       }
-      const mdy = s.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
-      if (mdy) {
-        const mm = String(parseInt(mdy[1], 10)).padStart(2, '0');
-        const dd = String(parseInt(mdy[2], 10)).padStart(2, '0');
-        let yyyy = mdy[3] ? (mdy[3].length === 2 ? `20${mdy[3]}` : mdy[3]) : String(new Date().getFullYear());
-        return `${yyyy}-${mm}-${dd}`;
+      const slash = s.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+      if (slash) {
+        const m = slash[1].padStart(2, '0');
+        const d = slash[2].padStart(2, '0');
+        let y = slash[3] || String(new Date().getFullYear());
+        if (y.length === 2) y = `20${y}`;
+        return `${y}-${m}-${d}`;
       }
       return fallback;
     }
 
-    async function fetchGeminiWithRetry(url, payload, maxRetries = 3) {
-      let delay = 1000;
+    async function fetchGeminiWithRetry(url, payload, maxRetries = 4) {
+      let delay = 2500;
       for (let i = 0; i <= maxRetries; i++) {
         const res = await fetch(url, {
           method: 'POST',
@@ -1822,12 +1823,31 @@
         });
         if (res.status === 429 || res.status >= 500) {
           if (i === maxRetries) return res;
-          await new Promise(r => setTimeout(r, delay));
+          const retryAfterHeader = res.headers?.get?.('Retry-After');
+          const waitMs = retryAfterHeader ? Math.max(delay, parseInt(retryAfterHeader, 10) * 1000) : delay;
+          await new Promise(r => setTimeout(r, waitMs));
           delay *= 2;
           continue;
         }
         return res;
       }
+    }
+
+    async function callGeminiWithModelFallback(apiKey, payload) {
+      const models = ['gemini-3-flash-preview', 'gemini-2.5-flash'];
+      let lastErrorText = '';
+      for (const model of models) {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetchGeminiWithRetry(endpoint, payload, 3);
+        if (res && res.ok) {
+          return { ok: true, json: await res.json(), model };
+        }
+        if (res) {
+          lastErrorText = `HTTP ${res.status}: ${await res.text().catch(() => res.statusText)}`;
+          console.warn(`Gemini model ${model} failed:`, lastErrorText);
+        }
+      }
+      return { ok: false, errorText: lastErrorText };
     }
 
     function deduplicateAndMergeLoads(rawList) {
@@ -1858,18 +1878,22 @@
           byKey.set(compositeKey, { ...item, moveNumber: mv || item.moveNumber, splitTag: sp ? item.splitTag : '' });
         } else {
           const prev = byKey.get(compositeKey);
+          // Merge fields cleanly if a load started at the bottom of Page 3 and finished at the top of Page 4
+          const isPlaceholderFarm = v => !v || /^pickup farm$/i.test(String(v).trim());
+          const isPlaceholderDest = v => !v || /^clemens food group$/i.test(String(v).trim());
+
           byKey.set(compositeKey, {
             ...prev,
             date: prev.date || item.date,
-            pickupTime: prev.pickupTime || item.pickupTime,
-            dropoffTime: prev.dropoffTime || item.dropoffTime,
-            pickupFarm: prev.pickupFarm && prev.pickupFarm !== 'Pickup Farm' ? prev.pickupFarm : item.pickupFarm,
+            pickupTime: prev.pickupTime && prev.pickupTime !== '06:00' ? prev.pickupTime : (item.pickupTime || prev.pickupTime),
+            dropoffTime: prev.dropoffTime && prev.dropoffTime !== '09:00' ? prev.dropoffTime : (item.dropoffTime || prev.dropoffTime),
+            pickupFarm: !isPlaceholderFarm(prev.pickupFarm) ? prev.pickupFarm : (item.pickupFarm || prev.pickupFarm),
             pickupAddress: prev.pickupAddress || item.pickupAddress,
             farmerPhone: prev.farmerPhone || item.farmerPhone,
-            destination: prev.destination || item.destination,
+            destination: !isPlaceholderDest(prev.destination) ? prev.destination : (item.destination || prev.destination),
             destinationAddress: prev.destinationAddress || item.destinationAddress,
-            livestock: prev.livestock || item.livestock,
-            miles: prev.miles || item.miles,
+            livestock: prev.livestock && prev.livestock !== 'Market Hogs' ? prev.livestock : (item.livestock || prev.livestock),
+            miles: Number(prev.miles) > 0 && Number(prev.miles) !== 65 ? prev.miles : (item.miles || prev.miles),
             rawClipping: [prev.rawClipping, item.rawClipping].filter(Boolean).join('\n')
           });
         }
@@ -1879,16 +1903,53 @@
     }
 
     function parseDispatchTextLocally(text) {
-      const blocks = String(text || '')
-        .split(/(?:\r?\n\s*[-._=]{5,}\s*\r?\n|\r?\n\s*--- PAGE \d+ ---\s*\r?\n)/)
-        .map(b => b.trim())
-        .filter(Boolean);
+      const cleanedText = String(text || '').replace(/\r?\n\s*--- PAGE \d+ ---\s*\r?\n/g, '\n');
+      const allLines = cleanedText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+      // Extract global sheet date(s) if printed in header
+      let globalSheetDate = '';
+      for (const ln of allLines.slice(0, 12)) {
+        const dt = normalizeSheetDate(ln, '');
+        if (dt) {
+          globalSheetDate = dt;
+          break;
+        }
+      }
+
+      // Segment the PDF text by each P (Pickup) -> A (Arrival) load block
+      const loadBlocks = [];
+      let currentLines = [];
+      let seenArrivalInCurrent = false;
+
+      allLines.forEach(ln => {
+        if (/^[-._=]{5,}$/.test(ln)) {
+          if (currentLines.length) {
+            loadBlocks.push(currentLines);
+            currentLines = [];
+            seenArrivalInCurrent = false;
+          }
+          return;
+        }
+
+        const isPickupRow = /^P\b/i.test(ln);
+        const isArrivalRow = /^A\b/i.test(ln);
+        const isNewHeaderWithMove = /(?:Kill\s*Date|Move\s*#)/i.test(ln) && seenArrivalInCurrent;
+
+        if ((isPickupRow && seenArrivalInCurrent) || isNewHeaderWithMove) {
+          if (currentLines.length) loadBlocks.push(currentLines);
+          currentLines = [ln];
+          seenArrivalInCurrent = false;
+        } else {
+          currentLines.push(ln);
+          if (isArrivalRow) seenArrivalInCurrent = true;
+        }
+      });
+      if (currentLines.length) loadBlocks.push(currentLines);
 
       const results = [];
-      blocks.forEach(block => {
-        const lines = block.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      loadBlocks.forEach(lines => {
         let moveNumber = '';
-        let date = '';
+        let date = globalSheetDate;
         let splitTag = '';
         let pickupTime = '06:00';
         let dropoffTime = '09:00';
@@ -1896,15 +1957,18 @@
         let pickupAddress = '';
         let farmerPhone = '';
         let destination = '';
+        let destinationAddress = '';
         let livestock = 'Market Hogs';
         let miles = 65;
 
         lines.forEach(ln => {
-          const mvMatch = ln.match(/(?:Move\s*#?|MV\s*#?)\s*(\d{4,10})/i) || ln.match(/\b(\d{5,8})\b/);
+          const mvMatch =
+            ln.match(/(?:Move\s*#?|MV\s*#?)\s*(\d{4,10})/i) ||
+            ln.match(/\b(\d{5,8})\b/);
           if (!moveNumber && mvMatch) moveNumber = mvMatch[1];
 
           const dt = normalizeSheetDate(ln, '');
-          if (!date && dt) date = dt;
+          if (dt) date = dt;
 
           const spMatch = ln.match(/\b(Split\s+[A-Z0-9]+)\b/i);
           if (spMatch && !/cull/i.test(spMatch[1])) splitTag = spMatch[1];
@@ -1919,18 +1983,48 @@
             const tm = ln.match(/(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i);
             if (tm) pickupTime = normalizeTo24Hr(tm[1], '06:00');
             const rest = ln.replace(/^P\b\s*(?:\d{1,2}:\d{2}\s*(?:AM|PM)?)?\s*/i, '');
-            const parts = rest.split(' - ');
+            const parts = rest.split(/\s+-\s+|\s+\|\s+/);
             pickupFarm = parts[0]?.trim() || pickupFarm;
-            if (parts[1]) pickupAddress = parts[1].replace(/\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}/, '').trim();
+            if (parts[1]) {
+              pickupAddress = parts[1].replace(/\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}/, '').trim();
+            }
           } else if (/^A\b/i.test(ln)) {
             const tm = ln.match(/(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i);
             if (tm) dropoffTime = normalizeTo24Hr(tm[1], '09:00');
             const rest = ln.replace(/^A\b\s*(?:\d{1,2}:\d{2}\s*(?:AM|PM)?)?\s*/i, '');
-            const parts = rest.split('|');
-            destination = parts[0]?.trim() || destination;
-            if (parts[1] && !/mi/i.test(parts[1])) livestock = parts[1].trim();
+            const parts = rest.split(/\s*\|\s*|\s+-\s+/);
+            const rawDest = (parts[0] || '').trim();
+            if (rawDest) destination = rawDest;
+            // Second segment on A row: plant city/address (unless it's headcount/hogs/miles/move#)
+            if (parts[1]) {
+              const seg1 = parts[1].trim();
+              if (/\b(?:hogs?|pigs?|culls?|sows?|boars?|head)\b/i.test(seg1)) {
+                livestock = seg1;
+              } else if (!/\bmi\b/i.test(seg1) && !/^\d{5,8}$/.test(seg1)) {
+                destinationAddress = seg1;
+              }
+            }
+            if (parts[2] && /\b(?:hogs?|pigs?|culls?|sows?|boars?|head)\b/i.test(parts[2])) {
+              livestock = parts[2].trim();
+            }
+          } else if (
+            pickupFarm &&
+            !pickupAddress &&
+            !seenArrivalInCurrent &&
+            /\d+\s+[A-Za-z0-9.\s]+(?:Rd|Road|St|Street|Ave|Ln|Lane|Dr|Drive|Hwy|Pike|Way|Blvd|Ct|Route|Rt)\b/i.test(ln)
+          ) {
+            // Street address line immediately beneath P (Pickup) belongs to the farm, never the kill plant
+            pickupAddress = ln.replace(/\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}/, '').trim();
           }
         });
+
+        // Guard against farmer's address leaking into destination or destinationAddress
+        if (pickupAddress && destinationAddress && pickupAddress.toLowerCase() === destinationAddress.toLowerCase()) {
+          destinationAddress = '';
+        }
+        if (pickupAddress && destination && pickupAddress.toLowerCase() === destination.toLowerCase()) {
+          destination = 'Clemens Food Group';
+        }
 
         if (moveNumber || pickupFarm || destination) {
           results.push({
@@ -1943,10 +2037,10 @@
             pickupAddress,
             farmerPhone,
             destination: destination || 'Clemens Food Group',
-            destinationAddress: '',
+            destinationAddress,
             livestock,
             miles,
-            rawClipping: block
+            rawClipping: lines.join('\n')
           });
         }
       });
@@ -1969,17 +2063,17 @@
       if (spinner) spinner.classList.remove('hidden');
       if (btnText) btnText.textContent = 'Scanning Every Load...';
 
-      const apiKey = localStorage.getItem('livestock_gemini_key') || '';
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const apiKey = (localStorage.getItem('livestock_gemini_key') || '').trim();
 
       const systemPrompt = `You are an exhaustive, zero-omission livestock hauling dispatch parser.
 Process EVERY SINGLE PAGE of the attached document from top to bottom and extract 100% of all individual hog/livestock loads without skipping, summarizing, omitting, or truncating any row or field.
 CRITICAL RULES:
 1. Completeness & Zero Truncation: Read every line, table cell, header, footer, and note on every page. Never stop early, never abbreviate text, and never omit any load—even if a load spans across a page break or appears in dense multi-column tables.
 2. Move Number & Kill Date: Every load has a Move Number (digits only) and a Kill Date / Load Date. Convert dates like 3/27 or 03/27/26 to YYYY-MM-DD (using current year 2026 if year omitted).
-3. Pickup (P) vs. Arrival/Delivery (A): Each load has a P (Pickup farm) row and an A (Arrival/Delivery processing plant) row.
-   - pickupFarm & pickupAddress come ONLY from the P (Pickup) row. Ignore any "other trucks coming to the farm" notes for destination (preserve those full notes in rawClipping).
-   - destination & destinationAddress come ONLY from the A (Arrival/Delivery) row.
+3. Pickup (P) vs. Arrival/Delivery (A — Kill Plant): Each load has a P (Pickup farm) row and an A (Arrival/Delivery kill plant) row.
+   - pickupFarm & pickupAddress come ONLY from the P (Pickup) row and the farmer's street address line under P. NEVER put the farmer's street address into destination or destinationAddress!
+   - destination MUST be the Kill Plant / Processing Plant name from the A (Arrival) row (e.g. Clemens Food Group, Hatfield, Triumph Foods, Smithfield, JBS, Seaboard, Hormel, Tyson, or whatever plant name appears on the A row).
+   - destinationAddress MUST ONLY be the Kill Plant's city/state or plant address from the A (Arrival) row—NEVER copy the pickup farm's address into destinationAddress! If the A row only lists the kill plant name without a separate plant street address, leave destinationAddress as "".
    - Copy the complete, untruncated dispatch text block for each load into rawClipping.
 4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").`;
 
@@ -2013,46 +2107,85 @@ CRITICAL RULES:
       };
 
       let rawExtracted = [];
+      let aiWarningMessage = '';
 
       try {
-        if (pendingPdfPageImages.length > 0) {
-          for (let i = 0; i < pendingPdfPageImages.length; i++) {
-            const pageImg = pendingPdfPageImages[i];
-            const prevLines = i > 0 ? pendingPdfPageTexts[i - 1].split('\n').slice(-14).join('\n') : '';
-            const nextLines = i + 1 < pendingPdfPageTexts.length ? pendingPdfPageTexts[i + 1].split('\n').slice(0, 14).join('\n') : '';
+        if (!apiKey) {
+          aiWarningMessage = 'No Gemini API key saved in "Pay & AI" — used offline parser.';
+        } else if (pendingPdfPageImages.length > 0) {
+          // Chunk into 3-page batches so 1-3 page PDFs (19 loads) run in ONE call,
+          // while 8-15 page PDFs (70-120+ loads) never exceed payload limits or truncate dense tables.
+          const PAGES_PER_BATCH = 3;
+          const totalPages = pendingPdfPageImages.length;
+          const totalBatches = Math.ceil(totalPages / PAGES_PER_BATCH);
 
-            const promptText =
+          for (let batchIdx = 0; batchIdx < totalBatches; batchIdx++) {
+            if (batchIdx > 0) {
+              if (btnText) btnText.textContent = `Scanning Pages ${batchIdx * PAGES_PER_BATCH + 1}-${Math.min(totalPages, (batchIdx + 1) * PAGES_PER_BATCH)} of ${totalPages}...`;
+              await new Promise(r => setTimeout(r, 2000));
+            }
+
+            const startIdx = batchIdx * PAGES_PER_BATCH;
+            const endIdx = Math.min(totalPages, startIdx + PAGES_PER_BATCH);
+            const batchImages = pendingPdfPageImages.slice(startIdx, endIdx);
+            const batchTextSlice = pendingPdfPageTexts
+              .slice(startIdx, endIdx)
+              .map((txt, offset) => `--- PAGE ${startIdx + offset + 1} OF ${totalPages} ---\n${txt}`)
+              .join('\n\n');
+
+            const prevTail = startIdx > 0
+              ? pendingPdfPageTexts[startIdx - 1].split('\n').slice(-15).join('\n')
+              : '';
+            const nextHead = endIdx < totalPages
+              ? pendingPdfPageTexts[endIdx].split('\n').slice(0, 15).join('\n')
+              : '';
+
+            const batchParts = [];
+            if (startIdx > 0) {
+              const prevBoundaryImg = pendingPdfPageImages[startIdx - 1];
+              batchParts.push({ text: `--- BOUNDARY CONTEXT IMAGE: PAGE ${prevBoundaryImg.pageNum} (Use ONLY to finish reading any load split across Page ${prevBoundaryImg.pageNum} -> Page ${startIdx + 1}) ---` });
+              batchParts.push({ inlineData: { mimeType: prevBoundaryImg.mimeType, data: prevBoundaryImg.data } });
+            }
+            batchImages.forEach(pageImg => {
+              batchParts.push({ text: `--- PRIMARY IMAGE OF PAGE ${pageImg.pageNum} OF ${totalPages} ---` });
+              batchParts.push({ inlineData: { mimeType: pageImg.mimeType, data: pageImg.data } });
+            });
+            if (endIdx < totalPages) {
+              const nextBoundaryImg = pendingPdfPageImages[endIdx];
+              batchParts.push({ text: `--- BOUNDARY CONTEXT IMAGE: PAGE ${nextBoundaryImg.pageNum} (Use ONLY to finish reading any load starting at bottom of Page ${endIdx} and ending on Page ${nextBoundaryImg.pageNum}) ---` });
+              batchParts.push({ inlineData: { mimeType: nextBoundaryImg.mimeType, data: nextBoundaryImg.data } });
+            }
+
+            const chunkPrompt =
               `${pendingPdfInstruction ? `${pendingPdfInstruction}\n\n` : ''}` +
-              `EXHAUSTIVE FULL-PAGE SCAN — Page ${pageImg.pageNum} of ${pendingPdfPageImages.length}.\n` +
-              `Read the entire page image and text from top to bottom. Extract EVERY SINGLE load present on Page ${pageImg.pageNum} without skipping any pages or truncating any load or field.\n\n` +
-              (prevLines ? `BOTTOM OF PREVIOUS PAGE (use to complete any load that started on Page ${pageImg.pageNum - 1} and finishes on Page ${pageImg.pageNum}):\n${prevLines}\n\n` : '') +
-              `PAGE ${pageImg.pageNum} COMPLETE TEXT:\n${pendingPdfPageTexts[i] || ''}\n\n` +
-              (nextLines ? `TOP OF NEXT PAGE (use ONLY to complete the Arrival/Delivery or details of a load that begins at the bottom of Page ${pageImg.pageNum}):\n${nextLines}` : '');
+              `BATCH ${batchIdx + 1} OF ${totalBatches} (Primary Pages ${startIdx + 1} through ${endIdx} of ${totalPages}):\n` +
+              `Examine EVERY SINGLE PAGE IMAGE AND TEXT IN THIS BATCH from top to bottom and return EVERY SINGLE LOAD on Pages ${startIdx + 1}-${endIdx} in the JSON array without skipping or truncating any load. If a load starts on Page ${endIdx} and ends on Page ${endIdx + 1}, use the Page ${endIdx + 1} boundary image/text to extract the complete load (both P Pickup and A Arrival rows).\n` +
+              (prevTail ? `\n[Context — Bottom of Page ${startIdx} in case a load continues onto Page ${startIdx + 1}]:\n${prevTail}\n` : '') +
+              (nextHead ? `\n[Context — Top of Page ${endIdx + 1} in case a load at the bottom of Page ${endIdx} finishes on Page ${endIdx + 1}]:\n${nextHead}\n` : '') +
+              `\nEXTRACTED TEXT FOR PAGES ${startIdx + 1}-${endIdx}:\n${batchTextSlice}`;
 
-            try {
-              const res = await fetchGeminiWithRetry(endpoint, {
-                contents: [
-                  {
-                    role: 'user',
-                    parts: [
-                      { inlineData: { mimeType: pageImg.mimeType, data: pageImg.data } },
-                      { text: promptText }
-                    ]
-                  }
-                ],
-                systemInstruction: { parts: [{ text: systemPrompt }] },
-                generationConfig: { responseMimeType: 'application/json', responseSchema }
-              });
-              if (res && res.ok) {
-                const json = await res.json();
-                const txt = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-                if (txt) {
-                  const parsed = JSON.parse(txt);
-                  if (Array.isArray(parsed.loads)) rawExtracted.push(...parsed.loads);
-                }
+            batchParts.push({ text: chunkPrompt });
+
+            const batchResult = await callGeminiWithModelFallback(apiKey, {
+              contents: [{ role: 'user', parts: batchParts }],
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              generationConfig: {
+                responseMimeType: 'application/json',
+                responseSchema,
+                maxOutputTokens: 65536,
+                temperature: 0.1
               }
-            } catch (pageErr) {
-              console.warn(`Page ${pageImg.pageNum} AI scan fallback:`, pageErr);
+            });
+
+            if (batchResult.ok) {
+              const txt = batchResult.json?.candidates?.[0]?.content?.parts?.[0]?.text;
+              if (txt) {
+                const parsed = JSON.parse(txt);
+                if (Array.isArray(parsed.loads)) rawExtracted.push(...parsed.loads);
+              }
+            } else {
+              aiWarningMessage = `Gemini API error on pages ${startIdx + 1}-${endIdx} (${batchResult.errorText.slice(0, 80)}). Check your AI Studio key in "Pay & AI".`;
+              break;
             }
           }
         } else if (pendingUploadImage || combinedText) {
@@ -2066,27 +2199,31 @@ CRITICAL RULES:
               : 'Process this entire dispatch image from top to bottom and extract 100% of all livestock dispatch loads without skipping or truncating any data.'
           });
 
-          try {
-            const res = await fetchGeminiWithRetry(endpoint, {
-              contents: [{ role: 'user', parts }],
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              generationConfig: { responseMimeType: 'application/json', responseSchema }
-            });
-            if (res && res.ok) {
-              const json = await res.json();
-              const txt = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-              if (txt) {
-                const parsed = JSON.parse(txt);
-                if (Array.isArray(parsed.loads)) rawExtracted.push(...parsed.loads);
-              }
+          const singleResult = await callGeminiWithModelFallback(apiKey, {
+            contents: [{ role: 'user', parts }],
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema,
+              maxOutputTokens: 65536,
+              temperature: 0.1
             }
-          } catch (aiErr) {
-            console.warn('AI scan fallback to local parser:', aiErr);
+          });
+
+          if (singleResult.ok) {
+            const txt = singleResult.json?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (txt) {
+              const parsed = JSON.parse(txt);
+              if (Array.isArray(parsed.loads)) rawExtracted.push(...parsed.loads);
+            }
+          } else {
+            aiWarningMessage = `Gemini API error (${singleResult.errorText.slice(0, 90)}). Check your AI Studio API key in "Pay & AI".`;
           }
         }
 
         if (rawExtracted.length === 0 && combinedText) {
           rawExtracted = parseDispatchTextLocally(combinedText);
+          if (aiWarningMessage) showToast(aiWarningMessage, 'error');
         }
 
         const deduped = deduplicateAndMergeLoads(rawExtracted);
@@ -2117,6 +2254,21 @@ CRITICAL RULES:
         const normalizedIncoming = deduped.map((raw, idx) => {
           const miles = Math.max(1, Number(raw.miles) || 65);
           const farmName = (raw.pickupFarm || 'Pickup Farm').trim();
+          const cleanPickupAddr = (raw.pickupAddress || '').trim();
+          let cleanDest = (raw.destination || 'Clemens Food Group').trim();
+          let cleanDestAddr = (raw.destinationAddress || '').trim();
+
+          // Prevent farmer's street address from ever appearing under A (Arrival / Kill Plant)
+          if (cleanPickupAddr && cleanDestAddr && cleanPickupAddr.toLowerCase() === cleanDestAddr.toLowerCase()) {
+            cleanDestAddr = '';
+          }
+          if (cleanPickupAddr && cleanDest.toLowerCase() === cleanPickupAddr.toLowerCase()) {
+            cleanDest = 'Clemens Food Group';
+          }
+          if (cleanDestAddr && /\b(?:farm|barn|hog\s*site|sow\s*unit)\b/i.test(cleanDestAddr) && !/\b(?:plant|foods?|pack|clemens|hatfield|smithfield|jbs|tyson|hormel|triumph|seaboard)\b/i.test(cleanDestAddr)) {
+            cleanDestAddr = '';
+          }
+
           let resolvedDate =
             normalizeSheetDate(raw.date, '') ||
             normalizeSheetDate(raw.rawClipping, '') ||
@@ -2136,10 +2288,10 @@ CRITICAL RULES:
             pickupTime: normalizeTo24Hr(raw.pickupTime, '06:00'),
             dropoffTime: normalizeTo24Hr(raw.dropoffTime, '09:00'),
             pickupFarm: farmName,
-            pickupAddress: (raw.pickupAddress || '').trim(),
+            pickupAddress: cleanPickupAddr,
             farmerPhone: (raw.farmerPhone || '').trim(),
-            destination: (raw.destination || 'Clemens Food Group').trim(),
-            destinationAddress: (raw.destinationAddress || '').trim(),
+            destination: cleanDest,
+            destinationAddress: cleanDestAddr,
             livestock: (raw.livestock || 'Market Hogs').trim(),
             miles,
             customPay: null,
