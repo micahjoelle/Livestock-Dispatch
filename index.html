@@ -194,6 +194,20 @@
                 />
               </div>
               <div class="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  id="supabase-master-invite-input"
+                  placeholder="Master Invite Code (New)"
+                  class="w-full rounded-xl border border-amber-300 bg-amber-50/50 px-3 py-2 text-xs font-bold uppercase focus:border-haul-navy focus:outline-none"
+                />
+                <input
+                  type="password"
+                  id="supabase-new-company-pin-input"
+                  placeholder="Set Company PIN (New)"
+                  class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold focus:border-haul-navy focus:outline-none"
+                />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onclick="signInSupabaseCompany()"
@@ -913,6 +927,7 @@
 
     export const SUPABASE_URL = 'https://mbincjbnasarhammwzln.supabase.co';
     export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_yQqVz5HU_qyPvji3MniHvw_UIOF3sid';
+    export const MASTER_INVITE_CODE = '101423';
     export const LOCAL_STATE_KEY_PREFIX = 'livestock_dispatch_state_v4_';
     export const ACTIVE_COMPANY_STORAGE_KEY = 'livestock_active_company_id_v1';
 
@@ -1401,6 +1416,7 @@
     window.__modStore = {
       SUPABASE_URL,
       SUPABASE_PUBLISHABLE_KEY,
+      MASTER_INVITE_CODE,
       supabase,
       appState,
       uiState,
@@ -2676,6 +2692,7 @@ CRITICAL RULES:
       showToast
     } = window.__modMath;
     const {
+      MASTER_INVITE_CODE,
       supabase,
       appState,
       uiState,
@@ -2978,8 +2995,21 @@ CRITICAL RULES:
       const email = document.getElementById('supabase-email-input').value.trim();
       const password = document.getElementById('supabase-password-input').value;
       const companyName = document.getElementById('supabase-company-name-input').value.trim();
+      const masterInviteCode = document.getElementById('supabase-master-invite-input').value.trim().toUpperCase();
+      const companyPin = document.getElementById('supabase-new-company-pin-input').value.trim();
+
       if (!email || !password) {
         showToast('Enter an email and password to create your trucking company account.', 'error');
+        return;
+      }
+      if (!masterInviteCode || masterInviteCode !== MASTER_INVITE_CODE) {
+        showToast('Valid Master Invite Code is required to register a new trucking company.', 'error');
+        document.getElementById('supabase-master-invite-input')?.focus();
+        return;
+      }
+      if (!companyPin || companyPin.length < 4) {
+        showToast('Set a unique Dispatcher PIN (at least 4 digits/characters) for your company.', 'error');
+        document.getElementById('supabase-new-company-pin-input')?.focus();
         return;
       }
 
@@ -2989,6 +3019,8 @@ CRITICAL RULES:
         options: {
           data: {
             company_name: companyName || `${email.split('@')[0]} Trucking`,
+            master_invite_code: masterInviteCode,
+            dispatcher_pin: companyPin,
             role: 'owner'
           }
         }
@@ -2999,13 +3031,26 @@ CRITICAL RULES:
         return;
       }
 
+      appState.dispatcherPin = companyPin;
+      if (companyName) appState.companyName = companyName;
+
       if (data?.user) {
-        await resolveUserCompanyMembership(data.user);
+        const membership = await resolveUserCompanyMembership(data.user);
+        if (membership?.company_id) {
+          await supabase
+            .from('companies')
+            .update({
+              name: companyName || appState.companyName,
+              dispatcher_pin: companyPin,
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', membership.company_id);
+        }
         await persistState();
         subscribeToTenantRealtime();
       }
       await updateSupabaseAuthUI();
-      showToast('Company account created! Check email if confirmation is enabled, or sign in.', 'success');
+      showToast('Company account created with your unique Dispatcher PIN!', 'success');
     }
 
     async function signOutSupabaseCompany() {
@@ -3015,10 +3060,29 @@ CRITICAL RULES:
       showToast('Signed out of company cloud account.', 'info');
     }
 
-    function loginAsDispatcher() {
+    async function loginAsDispatcher() {
       const entered = document.getElementById('dispatcher-pin-input').value.trim();
+      if (!entered) {
+        showToast('Enter your Company Dispatcher PIN.', 'error');
+        return;
+      }
+
+      const activeCompanyId = requireActiveCompanyId();
+      if (activeCompanyId) {
+        const { data: compRow, error } = await supabase
+          .from('companies')
+          .select('dispatcher_pin, name')
+          .eq('id', activeCompanyId)
+          .maybeSingle();
+
+        if (!error && compRow) {
+          appState.dispatcherPin = String(compRow.dispatcher_pin || appState.dispatcherPin);
+          if (compRow.name) appState.companyName = compRow.name;
+        }
+      }
+
       if (entered !== String(appState.dispatcherPin)) {
-        showToast('Incorrect Dispatcher PIN.', 'error');
+        showToast('Incorrect Dispatcher PIN for this company.', 'error');
         return;
       }
       uiState.session = { role: 'dispatcher', driverId: null };
