@@ -32,7 +32,13 @@
       .no-print { display: none !important; }
       body { background: #fff !important; color: #000 !important; }
       #payroll-print-sheet { display: block !important; }
+      /* "Print Week" prints only the driver's week sheet */
+      body.printing-week > *:not(#week-print-sheet) { display: none !important; }
+      body.printing-week #week-print-sheet { display: block !important; padding: 0.25in; }
+      #week-print-sheet .print-week-grid { display: grid !important; grid-template-columns: 1fr !important; gap: 6px !important; }
+      #week-print-sheet .print-week-grid > div { break-inside: avoid; }
     }
+    #week-print-sheet { display: none; }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-900 font-sans antialiased min-h-screen flex flex-col">
@@ -515,6 +521,22 @@
         </button>
       </div>
       <div id="driver-equity-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+      <p class="text-[11px] font-semibold text-slate-500">Tap a driver to see their week.</p>
+    </section>
+
+    <!-- One driver's week (shown when a driver card is selected) -->
+    <section id="driver-week-section" class="hidden bg-white rounded-2xl shadow-sm border-2 border-haul-amber overflow-hidden no-print">
+      <div class="bg-slate-800 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <span class="font-extrabold text-sm sm:text-base">Driver Week View</span>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs font-extrabold">
+          <button type="button" onclick="shiftDriverWeek(-1)" class="bg-white/10 hover:bg-white/20 px-2.5 py-1.5 rounded-lg cursor-pointer">&larr; Prev</button>
+          <button type="button" onclick="resetDriverWeek()" class="bg-white/10 hover:bg-white/20 px-2.5 py-1.5 rounded-lg cursor-pointer">This Week</button>
+          <button type="button" onclick="shiftDriverWeek(1)" class="bg-white/10 hover:bg-white/20 px-2.5 py-1.5 rounded-lg cursor-pointer">Next &rarr;</button>
+          <button type="button" onclick="printDriverWeek()" class="bg-haul-amber hover:bg-haul-amberHover text-slate-950 px-2.5 py-1.5 rounded-lg cursor-pointer">Print Week</button>
+          <button type="button" onclick="selectDriverFilter('ALL')" class="bg-white/10 hover:bg-white/20 px-2.5 py-1.5 rounded-lg cursor-pointer">Close</button>
+        </div>
+      </div>
+      <div id="driver-week-body" class="p-4"></div>
     </section>
 
     <!-- Overflow / Unassigned Pool -->
@@ -678,7 +700,10 @@
           </div>
           <div>
             <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Loaded Miles</label>
-            <input type="number" id="field-miles" value="65" oninput="onModalFarmOrMilesChange()" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+            <div class="flex gap-1.5">
+              <input type="number" id="field-miles" value="65" oninput="onModalFarmOrMilesChange()" class="w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+              <button type="button" id="get-miles-btn" onclick="fillModalMilesFromGoogle()" class="shrink-0 rounded-xl border border-blue-300 bg-blue-50 px-2.5 text-[11px] font-extrabold text-blue-800 cursor-pointer">Get Miles</button>
+            </div>
           </div>
           <div>
             <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Driver Pay ($)</label>
@@ -795,6 +820,15 @@
         <div>
           <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Gemini API Key (For PDF Vision Extraction)</label>
           <input type="password" id="setting-gemini-key" placeholder="AIzaSy..." class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Google Maps API Key (For Loaded Miles)</label>
+          <input type="password" id="setting-gmaps-key" placeholder="AIzaSy..." class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs" />
+          <p class="text-[11px] text-slate-500 leading-snug mt-1">
+            Needs the Routes API turned on. Miles are measured from the farm address to the plant
+            (Clemens Hatfield, PA unless the load says Michigan).
+          </p>
         </div>
 
         <div class="bg-blue-50/70 p-3.5 rounded-xl border border-blue-200 space-y-2">
@@ -2097,9 +2131,224 @@
     const ZIP_RE = /\b[A-Z]{2},?\s+\d{5}(?:-\d{4})?\b/g;
     const LIVESTOCK_RE = /\b(?:hogs?|pigs?|culls?|sows?|boars?|head|gilts?|feeders?)\b/i;
 
+    // ---------------------------------------------------------------------------
+    // Google Maps driving miles (Routes API) from the pickup farm to the plant
+    // ---------------------------------------------------------------------------
+    const CLEMENS_PLANTS = {
+      hatfield: { name: 'Clemens Food Group', address: '2700 Clemens Rd, Hatfield, PA 19440' },
+      coldwater: { name: 'Clemens Food Group - Coldwater, MI', address: '572 Newton Rd, Coldwater, MI 49036' }
+    };
+    const MILES_CACHE_KEY = 'livestock_miles_cache';
+
+    // Clemens in Hatfield, PA unless the load says it's going to the Michigan plant.
+    // Any other plant keeps whatever name and address the sheet gave it.
+    export function resolveDropOff(destination, destinationAddress, notes = '') {
+      const dest = String(destination || '').trim();
+      const addr = String(destinationAddress || '').trim();
+      const plantText = `${dest} ${addr}`;
+      const toMichigan =
+        /\b(?:michigan|coldwater)\b/i.test(`${plantText} ${notes || ''}`) || /\bMI\b/.test(plantText);
+      const isClemens = !dest || /\b(?:clemens|hatfield)\b/i.test(dest);
+      if (toMichigan && (isClemens || /\bcoldwater\b/i.test(plantText))) {
+        return { destination: CLEMENS_PLANTS.coldwater.name, destinationAddress: addr || CLEMENS_PLANTS.coldwater.address };
+      }
+      if (isClemens) {
+        return { destination: dest || CLEMENS_PLANTS.hatfield.name, destinationAddress: addr || CLEMENS_PLANTS.hatfield.address };
+      }
+      return { destination: dest, destinationAddress: addr };
+    }
+
+    function readMilesCache() {
+      try {
+        return JSON.parse(localStorage.getItem(MILES_CACHE_KEY) || '{}') || {};
+      } catch {
+        return {};
+      }
+    }
+    function writeMilesCache(cache) {
+      try {
+        localStorage.setItem(MILES_CACHE_KEY, JSON.stringify(cache));
+      } catch {
+        // storage full or blocked: miles still work, just not cached
+      }
+    }
+
+    // Returns { miles } or { error }. Same farm + plant is only looked up once.
+    export async function getDrivingMiles(origin, destination) {
+      const apiKey = (localStorage.getItem('livestock_gmaps_key') || '').trim();
+      const from = String(origin || '').trim();
+      const to = String(destination || '').trim();
+      if (!apiKey) return { error: 'No Google Maps API key saved in "Pay & AI".' };
+      if (!from || !to) return { error: 'Pickup address or drop-off address is missing.' };
+
+      const cacheKey = `${from}|${to}`.toLowerCase().replace(/\s+/g, ' ');
+      const cache = readMilesCache();
+      if (Number(cache[cacheKey]) > 0) return { miles: Number(cache[cacheKey]) };
+
+      let res;
+      try {
+        res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': apiKey,
+            'X-Goog-FieldMask': 'routes.distanceMeters'
+          },
+          body: JSON.stringify({
+            origin: { address: from },
+            destination: { address: to },
+            travelMode: 'DRIVE',
+            units: 'IMPERIAL'
+          })
+        });
+      } catch (err) {
+        return { error: `Could not reach Google Maps (${err?.message || err}).` };
+      }
+
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try {
+          msg = (await res.json())?.error?.message || msg;
+        } catch {
+          // keep the HTTP status
+        }
+        return { error: `Google Maps: ${msg}`, fatal: res.status === 400 || res.status === 401 || res.status === 403 };
+      }
+
+      const meters = Number((await res.json())?.routes?.[0]?.distanceMeters);
+      if (!(meters > 0)) return { error: 'Google Maps could not find a route for that address.' };
+      const miles = Number((meters / 1609.344).toFixed(1));
+      cache[cacheKey] = miles;
+      writeMilesCache(cache);
+      return { miles };
+    }
+
+    // Fills in Google Maps miles (and re-prices) for a batch of loads.
+    // Returns warnings for the loads it couldn't do.
+    export async function fillGoogleMiles(loads, onProgress) {
+      const warnings = [];
+      if (!(localStorage.getItem('livestock_gmaps_key') || '').trim()) return warnings;
+
+      // A farm with no address on the sheet borrows the address from an earlier load
+      // from the same farm (e.g. one you fixed by hand)
+      const farmKey = f => String(f || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      const knownAddress = new Map();
+      [...appState.loads, ...loads].forEach(l => {
+        const addr = String(l.pickupAddress || '').trim();
+        if (addr && l.pickupFarm && !knownAddress.has(farmKey(l.pickupFarm))) knownAddress.set(farmKey(l.pickupFarm), addr);
+      });
+      loads.forEach(l => {
+        if (!String(l.pickupAddress || '').trim()) l.pickupAddress = knownAddress.get(farmKey(l.pickupFarm)) || '';
+      });
+
+      const noAddress = [];
+      const failed = [];
+      let stopError = '';
+      for (let i = 0; i < loads.length; i++) {
+        const l = loads[i];
+        if (stopError) break;
+        if (typeof onProgress === 'function') onProgress(i + 1, loads.length);
+        if (!String(l.pickupAddress || '').trim()) {
+          noAddress.push(l.moveNumber || l.pickupFarm);
+          continue;
+        }
+        const r = await getDrivingMiles(l.pickupAddress, l.destinationAddress || l.destination);
+        if (r.miles) {
+          l.miles = r.miles;
+          l.pay = calculateLoadPay(r.miles, l.pickupFarm, l.customPay);
+        } else if (r.fatal) {
+          stopError = r.error;
+        } else {
+          failed.push(l.moveNumber || l.pickupFarm);
+        }
+      }
+
+      if (stopError) warnings.push(`${stopError} Miles were not looked up; check your Google Maps key in "Pay & AI".`);
+      if (noAddress.length) {
+        warnings.push(`No farm address on the sheet for ${noAddress.length} load${noAddress.length === 1 ? '' : 's'} (Move # ${noAddress.join(', ')}), so they kept 65 miles. Add the address and tap "Get Miles".`);
+      }
+      if (failed.length) {
+        warnings.push(`Google Maps couldn't find a route for Move # ${failed.join(', ')}. Check the address and tap "Get Miles".`);
+      }
+      return warnings;
+    }
+
+    // Parser for "SCHEDULED HOGS TO BE PICKED UP BY" sheets (P: / A: rows):
+    //   P: <pickup date> <time> <hogs> [driver] <move #> <producer> <Y/N> <kill date>
+    //   <producer name continued>
+    //   A: <date> <time> <farm contact, phone, address, directions...>
+    //   notes such as "FTR Sheldon 1, Hurst 2" or "split NAE ..." mixed in with the directions
+    // Returns null when the text is not in this format.
+    const SCHEDULE_P_RE = /^P:\s*(\d{1,2}\/\d{1,2}\/\d{2,4})\s+(\d{1,2}:\d{2})\s+(\d+(?:\.\d+)?)\s+(?:(.*?)\s+)?(\d{6,9})\s+(.*?)(?:\s+([YN]))?\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s*$/i;
+    const SCHEDULE_A_RE = /^A:\s*(\d{1,2}\/\d{1,2}\/\d{2,4})?\s*(\d{1,2}:\d{2})?\s*(.*)$/i;
+    const SCHEDULE_HEADER_RE = /^(?:---\s*PAGE\b|Printed:|SCHEDULED HOGS|Pick\s*up Date|Arrival Date)|^\d{1,2}\/\d{1,2}\/\d{4}$|\bTHRU\s+\d{1,2}\/\d{1,2}\/\d{4}/i;
+    const SCHEDULE_STREET = String.raw`\b\d{2,6}\s+[^.()\d]{2,40}?\b(?:Rd|Road|St|Street|Ave|Avenue|Ln|Lane|Dr|Drive|Hwy|Highway|Pike|Way|Blvd|Ct|Court|Pl|Place)\b`;
+    // Street + town + ZIP when they are all there, otherwise street + town
+    const SCHEDULE_ADDR_RE = new RegExp(SCHEDULE_STREET + String.raw`\.?[^0-9()]{0,40}?\b\d{5}\b`, 'i');
+    const SCHEDULE_STREET_RE = new RegExp(SCHEDULE_STREET + String.raw`(?:\.?\s+[A-Z][A-Za-z .]{2,25}?(?=[,.]|$))?`);
+
+    export function parseScheduledHogsSheet(text) {
+      const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      if (!lines.some(l => SCHEDULE_P_RE.test(l))) return null;
+
+      const blocks = [];
+      let cur = null;
+      lines.forEach(ln => {
+        const p = ln.match(SCHEDULE_P_RE);
+        if (p) {
+          cur = {
+            pickupTime: p[2], hogs: Number(p[3]), moveNumber: p[5],
+            producer: [p[6].trim()], killDate: p[8], pickupDate: p[1],
+            aRow: null, after: [], raw: [ln]
+          };
+          blocks.push(cur);
+          return;
+        }
+        if (!cur || SCHEDULE_HEADER_RE.test(ln)) return;
+        cur.raw.push(ln);
+        const a = ln.match(SCHEDULE_A_RE);
+        if (!cur.aRow && a) {
+          cur.aRow = { time: a[2] || '', text: (a[3] || '').trim() };
+        } else if (!cur.aRow) {
+          cur.producer.push(ln); // producer name wrapped onto the next line
+        } else {
+          cur.after.push(ln);
+        }
+      });
+
+      return blocks.map(b => {
+        const aText = b.aRow ? b.aRow.text : '';
+        const details = [aText, ...b.after].join(' ');
+        const phone = details.match(PHONE_RE);
+        const addrText = [aText, ...b.after.slice(0, 2)].join(' ').replace(new RegExp(PHONE_RE.source, 'g'), ' ');
+        const addr = addrText.match(SCHEDULE_ADDR_RE) || aText.replace(new RegExp(PHONE_RE.source, 'g'), ' ').match(SCHEDULE_STREET_RE);
+        const type = details.match(/\b(FTR|NAE|PLUS)\b/i);
+        const split = details.match(/\bsplit\s+([A-Z]{2,5})\b/i);
+        const hogs = Number.isFinite(b.hogs) && b.hogs > 0 ? `${Math.round(b.hogs)} Hogs` : '';
+        return {
+          moveNumber: b.moveNumber,
+          splitTag: split ? `Split ${split[1].toUpperCase()}` : '',
+          date: normalizeSheetDate(b.killDate, '') || normalizeSheetDate(b.pickupDate, ''),
+          pickupTime: normalizeTo24Hr(b.pickupTime, ''),
+          dropoffTime: b.aRow ? normalizeTo24Hr(b.aRow.time, '') : '',
+          pickupFarm: b.producer.join(' ').replace(/\s+/g, ' ').trim(),
+          pickupAddress: addr ? addr[0].replace(/\s+/g, ' ').trim() : '',
+          farmerPhone: phone ? phone[0] : '',
+          destination: '',
+          destinationAddress: '',
+          livestock: hogs + (type ? ` (${type[1].toUpperCase()})` : ''),
+          miles: null,
+          rawClipping: b.raw.join('\n')
+        };
+      });
+    }
+
     // Offline parser used when there is no Gemini key or Gemini fails.
     // Leaves fields blank when it can't find them; defaults are applied later.
     export function parseDispatchTextLocally(text) {
+      const scheduled = parseScheduledHogsSheet(text);
+      if (scheduled && scheduled.length) return scheduled;
+
       const cleanedText = String(text || '').replace(/^\s*--- PAGE \d+(?: OF \d+)? ---\s*$/gim, '');
       const allLines = cleanedText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
 
@@ -2317,7 +2566,12 @@
       const warnings = [];
 
       try {
-        if (!apiKey) {
+        // "SCHEDULED HOGS TO BE PICKED UP BY" sheets (P:/A: rows) are read straight
+        // from the PDF text: it's exact, fast and never skips a Move #.
+        const scheduledLoads = parseScheduledHogsSheet(combinedText);
+        if (scheduledLoads && scheduledLoads.length) {
+          rawExtracted = scheduledLoads;
+        } else if (!apiKey) {
           warnings.push('No Gemini API key saved in "Pay & AI", so the basic offline reader was used. Check every load against the sheet.');
           rawExtracted = parseDispatchTextLocally(combinedText);
         } else if (pendingPdfPageImages.length > 0) {
@@ -2469,6 +2723,8 @@
             cleanDestAddr = '';
           }
 
+          const dropOff = resolveDropOff(cleanDest, cleanDestAddr, raw.rawClipping);
+
           let resolvedDate = normalizeSheetDate(raw.date, '') || extractDateFromText(raw.rawClipping);
           if (!resolvedDate) {
             resolvedDate = fallbackDate;
@@ -2487,8 +2743,8 @@
             pickupFarm: farmName,
             pickupAddress: cleanPickupAddr,
             farmerPhone: String(raw.farmerPhone || '').trim(),
-            destination: cleanDest || 'Clemens Food Group',
-            destinationAddress: cleanDestAddr,
+            destination: dropOff.destination || 'Clemens Food Group',
+            destinationAddress: dropOff.destinationAddress,
             livestock: String(raw.livestock || '').trim() || 'Market Hogs',
             miles,
             customPay: null,
@@ -2515,6 +2771,12 @@
           document.getElementById('dispatch-email-text').value = '';
           return;
         }
+
+        // Real driving miles from Google Maps (only for loads not already on the board)
+        const milesWarnings = await fillGoogleMiles(toAdd, (n, total) => {
+          if (btnText) btnText.textContent = `Getting Miles ${n} of ${total}...`;
+        });
+        warnings.push(...milesWarnings);
 
         const res = autoBalanceIncomingBatch(toAdd);
         document.getElementById('dispatch-email-text').value = '';
@@ -2548,7 +2810,9 @@
       parseAndAutoDispatchEmail,
       parseDispatchTextLocally,
       normalizeSheetDate,
-      normalizeTo24Hr
+      normalizeTo24Hr,
+      getDrivingMiles,
+      resolveDropOff
     };
   </script>
 
@@ -2570,6 +2834,7 @@
     export function renderDispatcherDashboard() {
       renderDraftPublishBanner();
       renderDriverEquityCards();
+      renderDriverWeekView();
       renderOverflowPool();
       renderDayTabs();
       renderMasterDispatchBoard();
@@ -2916,6 +3181,190 @@
       }
     }
 
+    // ---------------------------------------------------------------------------
+    // One driver's week (Mon-Sun): shown when a driver card is selected
+    // ---------------------------------------------------------------------------
+    const pad2w = n => String(n).padStart(2, '0');
+    const isoFromDate = d => `${d.getFullYear()}-${pad2w(d.getMonth() + 1)}-${pad2w(d.getDate())}`;
+    function dateFromIso(iso) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+      return m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date();
+    }
+    function addDaysIso(iso, days) {
+      const d = dateFromIso(iso);
+      d.setDate(d.getDate() + days);
+      return isoFromDate(d);
+    }
+    function mondayOfIso(iso) {
+      const d = dateFromIso(iso);
+      d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      return isoFromDate(d);
+    }
+    function weekRangeLabel(mondayIso) {
+      const a = dateFromIso(mondayIso);
+      const b = dateFromIso(addDaysIso(mondayIso, 6));
+      const fmt = d => `${d.getMonth() + 1}/${d.getDate()}`;
+      return `${fmt(a)} – ${fmt(b)}/${b.getFullYear()}`;
+    }
+    const WEEK_DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    function weekLoadStatus(l) {
+      if (l.paidAt) return ['Paid', 'bg-slate-200 text-slate-700'];
+      if (l.completed) return ['Done', 'bg-emerald-100 text-emerald-800'];
+      if (l.published) return ['Pushed', 'bg-blue-100 text-blue-800'];
+      return ['Draft', 'bg-amber-100 text-amber-900'];
+    }
+
+    // Miles count once per trailer, so the two halves of a split load aren't doubled
+    function trailerMiles(loadsArr) {
+      const seen = new Set();
+      return loadsArr.reduce((sum, l) => {
+        const key = l.splitTag ? `${String(l.moveNumber)}__${l.date}` : l.id;
+        if (seen.has(key)) return sum;
+        seen.add(key);
+        return sum + (Number(l.miles) || 0);
+      }, 0);
+    }
+
+    function buildDriverWeekHtml(drv, mondayIso, forPrint = false) {
+      const days = Array.from({ length: 7 }, (_, i) => addDaysIso(mondayIso, i));
+      const sundayIso = days[6];
+      // Includes paid loads, so past weeks still show what was hauled
+      const weekLoads = appState.loads
+        .filter(l => l.driverId === drv.id && l.date >= mondayIso && l.date <= sundayIso)
+        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
+
+      const totalLoads = countDistinctTrailerLoads(weekLoads);
+      const totalPay = weekLoads.reduce((s, l) => s + (Number(l.pay) || 0), 0);
+      const totalMiles = trailerMiles(weekLoads);
+
+      const dayBlocks = days
+        .map((iso, i) => {
+          const dayLoads = weekLoads.filter(l => l.date === iso);
+          const isOff = (drv.daysOff || []).includes(WEEK_DAY_NAMES[i]);
+          const isToday = iso === isoFromDate(new Date());
+          const dayPay = dayLoads.reduce((s, l) => s + (Number(l.pay) || 0), 0);
+          const loadsHtml = dayLoads.length
+            ? dayLoads
+                .map(l => {
+                  const [statusText, statusCls] = weekLoadStatus(l);
+                  const time = `${escapeHtml(formatTime12Hr(l.pickupTime))} → ${escapeHtml(formatTime12Hr(l.dropoffTime))}`;
+                  const tag = forPrint ? 'div' : 'button';
+                  const clickAttrs = forPrint
+                    ? ''
+                    : `type="button" data-id="${escapeHtml(l.id)}" onclick="openLoadModal(this.dataset.id)" title="Edit this load"`;
+                  return `
+                    <${tag} ${clickAttrs} class="block w-full text-left rounded-xl border border-slate-200 bg-white p-2 text-[11px] leading-snug ${forPrint ? '' : 'hover:border-haul-navy cursor-pointer'}">
+                      <div class="flex items-center justify-between gap-1">
+                        <span class="font-black text-slate-900">${time}</span>
+                        ${forPrint ? '' : `<span class="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full ${statusCls}">${statusText}</span>`}
+                      </div>
+                      <div class="font-bold text-haul-navy">Move #${escapeHtml(l.moveNumber || 'N/A')}${l.splitTag ? ` <span class="text-purple-800">(${escapeHtml(l.splitTag)})</span>` : ''}</div>
+                      <div class="font-semibold text-slate-800 break-words">${escapeHtml(l.pickupFarm || '')}</div>
+                      ${forPrint && l.pickupAddress ? `<div class="text-slate-600 break-words">${escapeHtml(l.pickupAddress)}</div>` : ''}
+                      ${forPrint && l.farmerPhone ? `<div class="text-slate-600">${escapeHtml(l.farmerPhone)}</div>` : ''}
+                      <div class="text-slate-600">→ ${escapeHtml(l.destination || '')}</div>
+                      <div class="flex items-center justify-between mt-0.5">
+                        <span class="text-slate-600">${l.livestock ? `${escapeHtml(l.livestock)} • ` : ''}${escapeHtml(l.miles)} mi</span>
+                        <span class="font-black text-emerald-800">$${Number(l.pay || 0).toFixed(2)}</span>
+                      </div>
+                    </${tag}>`;
+                })
+                .join('')
+            : `<p class="text-[11px] font-semibold text-slate-400 py-2 text-center">${isOff ? 'Day off' : 'No loads'}</p>`;
+
+          return `
+            <div class="rounded-xl ${isToday && !forPrint ? 'bg-amber-50 border-2 border-haul-amber' : 'bg-slate-50 border border-slate-200'} p-2 space-y-1.5 min-w-0">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-black text-slate-900">${escapeHtml(formatDisplayDate(iso))}</span>
+                ${isOff ? '<span class="text-[9px] font-black uppercase bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded-full">Off</span>' : ''}
+              </div>
+              ${loadsHtml}
+              ${dayLoads.length ? `<div class="text-right text-[11px] font-extrabold text-slate-600">Day: $${dayPay.toFixed(2)}</div>` : ''}
+            </div>`;
+        })
+        .join('');
+
+      return `
+        <div class="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <div class="text-lg font-black text-slate-900">${escapeHtml(drv.name)} — Week of ${escapeHtml(weekRangeLabel(mondayIso))}</div>
+            <div class="text-xs font-semibold text-slate-600">
+              ${totalLoads} load${totalLoads === 1 ? '' : 's'} • ${Number(totalMiles.toFixed(1))} loaded miles •
+              <span class="font-black text-emerald-800">$${totalPay.toFixed(2)}</span>
+            </div>
+          </div>
+          ${forPrint && appState.companyName ? `<div class="text-xs font-bold text-slate-500">${escapeHtml(appState.companyName)}</div>` : ''}
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2 mt-3 ${forPrint ? 'print-week-grid' : ''}">${dayBlocks}</div>`;
+    }
+
+    function renderDriverWeekView() {
+      const section = document.getElementById('driver-week-section');
+      const body = document.getElementById('driver-week-body');
+      if (!section || !body) return;
+      const drv = appState.drivers.find(d => d.id === uiState.selectedDriverFilterId);
+      if (!drv) {
+        section.classList.add('hidden');
+        return;
+      }
+      if (!uiState.weekStartIso) uiState.weekStartIso = mondayOfIso(isoFromDate(new Date()));
+      section.classList.remove('hidden');
+      body.innerHTML = buildDriverWeekHtml(drv, uiState.weekStartIso);
+
+      // Nothing this week: offer to jump to the driver's next week with loads
+      const sundayIso = addDaysIso(uiState.weekStartIso, 6);
+      const hasThisWeek = appState.loads.some(l => l.driverId === drv.id && l.date >= uiState.weekStartIso && l.date <= sundayIso);
+      const next = appState.loads
+        .filter(l => l.driverId === drv.id && l.date > sundayIso)
+        .map(l => l.date)
+        .sort()[0];
+      if (!hasThisWeek && next) {
+        body.insertAdjacentHTML(
+          'beforeend',
+          `<div class="mt-3 text-center text-xs font-semibold text-slate-600">
+            Next load is ${escapeHtml(formatDisplayDate(next))}.
+            <button type="button" data-day="${escapeHtml(next)}" onclick="jumpDriverWeekTo(this.dataset.day)" class="font-extrabold text-haul-navy underline cursor-pointer">Go to that week</button>
+          </div>`
+        );
+      }
+    }
+
+    function shiftDriverWeek(weeks) {
+      uiState.weekStartIso = addDaysIso(uiState.weekStartIso || mondayOfIso(isoFromDate(new Date())), 7 * weeks);
+      renderDriverWeekView();
+    }
+    function resetDriverWeek() {
+      uiState.weekStartIso = mondayOfIso(isoFromDate(new Date()));
+      renderDriverWeekView();
+    }
+    function jumpDriverWeekTo(iso) {
+      uiState.weekStartIso = mondayOfIso(iso);
+      renderDriverWeekView();
+    }
+
+    function printDriverWeek() {
+      const drv = appState.drivers.find(d => d.id === uiState.selectedDriverFilterId);
+      if (!drv) return;
+      let sheet = document.getElementById('week-print-sheet');
+      if (!sheet) {
+        sheet = document.createElement('div');
+        sheet.id = 'week-print-sheet';
+        document.body.appendChild(sheet);
+      }
+      sheet.innerHTML = buildDriverWeekHtml(drv, uiState.weekStartIso || mondayOfIso(isoFromDate(new Date())), true);
+      document.body.classList.add('printing-week');
+      const done = () => {
+        document.body.classList.remove('printing-week');
+        window.removeEventListener('afterprint', done);
+      };
+      window.addEventListener('afterprint', done);
+      window.print();
+      setTimeout(done, 1000);
+    }
+
+    Object.assign(window, { shiftDriverWeek, resetDriverWeek, jumpDriverWeekTo, printDriverWeek });
+
     export function selectDriverFilter(driverId) {
       uiState.selectedDriverFilterId = driverId;
       renderDispatcherDashboard();
@@ -3108,7 +3557,9 @@
       clearEmailUploadInputs,
       handleEmailFileUpload,
       loadSampleEmailDispatch,
-      parseAndAutoDispatchEmail
+      parseAndAutoDispatchEmail,
+      getDrivingMiles,
+      resolveDropOff
     } = window.__modExtractor;
     const {
       renderDispatcherDashboard,
@@ -3140,6 +3591,10 @@
       }
       return membership;
     }
+
+    // Supabase answers a sign-up for an email that already has an account with a
+    // "user" that has no identities and sends no email. Catch that case.
+    const isExistingAccount = data => Boolean(data?.user) && Array.isArray(data.user.identities) && data.user.identities.length === 0;
 
     function friendlyError(err, fallback) {
       const msg = err?.message || '';
@@ -3276,8 +3731,12 @@
         showToast(friendlyError(error, 'Driver registration failed.'), 'error');
         return;
       }
+      if (isExistingAccount(data)) {
+        showToast('An account with this email already exists. Enter its password and tap Driver Sign In instead (keep the invite code filled in).', 'error');
+        return;
+      }
       if (!data?.session) {
-        showToast('Account created. Check your email to confirm it, then open your invite link again and tap Driver Sign In.', 'success');
+        showToast('Account created. Check your email (and spam folder) to confirm it, then open your invite link again and tap Driver Sign In.', 'success');
         return;
       }
       await enterDriverPortal(data.user);
@@ -3395,8 +3854,12 @@
           showToast(friendlyError(error, 'Could not create the account.'), 'error');
           return;
         }
+        if (isExistingAccount(data)) {
+          showToast('An account with this email already exists, so no email was sent. Tap Sign In with that email and password instead.', 'error');
+          return;
+        }
         if (!data?.session) {
-          showToast('Account created. Confirm your email, then come back, tap Sign In, and tap Create Company again with the same details.', 'success');
+          showToast('Account created. Check your email (and spam folder) to confirm it, then come back, tap Sign In, and tap Create Company again with the same details.', 'success');
           return;
         }
         user = data.user;
@@ -3863,6 +4326,38 @@
       }
     }
 
+    async function fillModalMilesFromGoogle() {
+      const setVal = (id, v) => {
+        const el = document.getElementById(id);
+        if (el) el.value = v ?? '';
+      };
+      const from = val('field-pickup-address').trim();
+      if (!from) {
+        showToast('Enter the pickup farm address first.', 'error');
+        return;
+      }
+      const drop = resolveDropOff(val('field-destination'), val('field-destination-address'), val('field-notes'));
+      setVal('field-destination', drop.destination);
+      setVal('field-destination-address', drop.destinationAddress);
+      const btn = document.getElementById('get-miles-btn');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '...';
+      }
+      const r = await getDrivingMiles(from, drop.destinationAddress || drop.destination);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Get Miles';
+      }
+      if (r.miles) {
+        setVal('field-miles', r.miles);
+        onModalFarmOrMilesChange();
+        showToast(`${r.miles} miles to ${drop.destination}.`, 'success');
+      } else {
+        showToast(r.error, 'error');
+      }
+    }
+
     async function saveLoadFromModal() {
       if (!requireDispatcher()) return;
       const editId = val('edit-load-id');
@@ -4124,6 +4619,7 @@
       document.getElementById('rate-flat-medium').value = appState.rates.flatMedium;
       document.getElementById('rate-flat-long').value = appState.rates.flatLong;
       document.getElementById('setting-gemini-key').value = localStorage.getItem('livestock_gemini_key') || '';
+      document.getElementById('setting-gmaps-key').value = localStorage.getItem('livestock_gmaps_key') || '';
       document.getElementById('setting-company-id').value = appState.companyId || '';
       document.getElementById('setting-company-name').value = appState.companyName || '';
       document.getElementById('settings-modal').classList.remove('hidden');
@@ -4163,6 +4659,7 @@
       updateCompanyBadgeUI();
 
       localStorage.setItem('livestock_gemini_key', val('setting-gemini-key').trim());
+      localStorage.setItem('livestock_gmaps_key', val('setting-gmaps-key').trim());
 
       if (newPin) {
         const { error } = await supabase.rpc('set_dispatcher_pin', { p_company: appState.companyId, p_pin: newPin });
@@ -4196,6 +4693,7 @@
     // Global bindings for HTML handlers
     // ---------------------------------------------------------------------------
     Object.assign(window, {
+      fillModalMilesFromGoogle,
       signInSupabaseCompany,
       signUpSupabaseCompany,
       signOutSupabaseCompany,
