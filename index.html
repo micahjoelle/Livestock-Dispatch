@@ -565,7 +565,18 @@
           <h3 class="font-extrabold text-base sm:text-lg">Master Dispatch Schedule</h3>
           <p id="board-filter-subtitle" class="text-xs text-slate-300">Showing all drivers &amp; days</p>
         </div>
-        <div id="day-filter-tabs" class="flex flex-wrap items-center gap-1.5"></div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            id="fill-miles-btn"
+            onclick="fillMilesForAllLoads()"
+            title="Look up Google Maps miles for loads still showing the 65-mile default"
+            class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-60"
+          >
+            Get Miles for All Loads
+          </button>
+          <div id="day-filter-tabs" class="flex flex-wrap items-center gap-1.5"></div>
+        </div>
       </div>
 
       <div id="master-board-grid" class="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
@@ -721,6 +732,7 @@
         </div>
       </div>
       <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2">
+        <button type="button" id="load-modal-delete-btn" onclick="requestDeleteLoadVerification(document.getElementById('edit-load-id').value)" class="hidden mr-auto px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold text-sm cursor-pointer">Delete Load</button>
         <button type="button" onclick="closeLoadModal()" class="px-4 py-2 rounded-xl border border-slate-300 font-bold text-sm cursor-pointer">Cancel</button>
         <button type="button" onclick="saveLoadFromModal()" class="bg-haul-navy hover:bg-haul-navyLight text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Save Load</button>
       </div>
@@ -824,7 +836,7 @@
 
         <div>
           <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Google Maps API Key (For Loaded Miles)</label>
-          <input type="password" id="setting-gmaps-key" placeholder="AIzaSy..." class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs" />
+          <input type="password" id="setting-gmaps-key" placeholder="Using the built-in company key (paste a different key to replace it)" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs" />
           <p class="text-[11px] text-slate-500 leading-snug mt-1">
             Needs the Routes API turned on. Miles are measured from the farm address to the plant
             (Clemens Hatfield, PA unless the load says Michigan).
@@ -871,7 +883,7 @@
         <p id="delete-modal-summary" class="text-slate-700 font-semibold"></p>
         <div id="delete-modal-pin-wrapper" class="hidden">
           <label class="block text-xs font-extrabold uppercase text-red-800 mb-1">Enter Dispatcher PIN to Confirm</label>
-          <input type="password" id="delete-confirm-pin-input" placeholder="Dispatcher PIN" class="w-full rounded-xl border border-red-300 px-3 py-2 font-bold" />
+          <input type="password" id="delete-confirm-pin-input" placeholder="Dispatcher PIN" autocomplete="off" inputmode="numeric" onkeydown="if (event.key === 'Enter') executeConfirmedDelete()" class="w-full rounded-xl border border-red-300 px-3 py-2 font-bold" />
         </div>
       </div>
       <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2">
@@ -2183,7 +2195,16 @@
       hatfield: { name: 'Clemens Food Group', address: '2700 Clemens Rd, Hatfield, PA 19440' },
       coldwater: { name: 'Clemens Food Group - Coldwater, MI', address: '572 Newton Rd, Coldwater, MI 49036' }
     };
+    // Other plants you haul to, matched by name so the address (and miles) fill in
+    const KNOWN_PLANTS = [
+      { match: /\bleid(?:y|ie|ey)'?s?\b/i, name: "Leidy's LLC", address: '266 W Cherry Ln, Souderton, PA' }
+    ];
     const MILES_CACHE_KEY = 'livestock_miles_cache';
+
+    // Company Google Maps key (Routes API only, locked to livestock-dispatch.netlify.app),
+    // so miles work on every computer. A key typed into "Pay & AI" replaces it.
+    const DEFAULT_GMAPS_KEY = 'AIzaSyC9YSkw_-CsnCZMk4F1YVq5OPAqTE8x9zY';
+    const gmapsKey = () => (localStorage.getItem('livestock_gmaps_key') || '').trim() || DEFAULT_GMAPS_KEY;
 
     // Clemens in Hatfield, PA unless the load says it's going to the Michigan plant.
     // Any other plant keeps whatever name and address the sheet gave it.
@@ -2198,8 +2219,10 @@
         return { destination: CLEMENS_PLANTS.coldwater.name, destinationAddress: addr || CLEMENS_PLANTS.coldwater.address };
       }
       if (isClemens) {
-        return { destination: dest || CLEMENS_PLANTS.hatfield.name, destinationAddress: addr || CLEMENS_PLANTS.hatfield.address };
+        return { destination: !dest || /^clemens$/i.test(dest) ? CLEMENS_PLANTS.hatfield.name : dest, destinationAddress: addr || CLEMENS_PLANTS.hatfield.address };
       }
+      const known = KNOWN_PLANTS.find(p => p.match.test(dest));
+      if (known) return { destination: known.name, destinationAddress: addr || known.address };
       return { destination: dest, destinationAddress: addr };
     }
 
@@ -2220,7 +2243,7 @@
 
     // Returns { miles } or { error }. Same farm + plant is only looked up once.
     export async function getDrivingMiles(origin, destination) {
-      const apiKey = (localStorage.getItem('livestock_gmaps_key') || '').trim();
+      const apiKey = gmapsKey();
       const from = String(origin || '').trim();
       const to = String(destination || '').trim();
       if (!apiKey) return { error: 'No Google Maps API key saved in "Pay & AI".' };
@@ -2272,7 +2295,10 @@
     // Returns warnings for the loads it couldn't do.
     export async function fillGoogleMiles(loads, onProgress) {
       const warnings = [];
-      if (!(localStorage.getItem('livestock_gmaps_key') || '').trim()) return warnings;
+      if (!gmapsKey()) {
+        if (loads.length) warnings.push('Loaded miles stayed at 65 because no Google Maps API key is saved in "Pay & AI".');
+        return warnings;
+      }
 
       // A farm with no address on the sheet borrows the address from an earlier load
       // from the same farm (e.g. one you fixed by hand)
@@ -2317,6 +2343,44 @@
       }
       return warnings;
     }
+
+    // "Get Miles" for every unpaid, not-yet-completed load still on the 65-mile default
+    export async function fillMilesForAllLoads() {
+      if (!isStaff()) return;
+      if (!gmapsKey()) {
+        showToast('Add your Google Maps API key in "Pay & AI" first, then try again.', 'error');
+        return;
+      }
+      const targets = appState.loads.filter(l => !l.paidAt && !l.completed && Number(l.miles) === 65);
+      if (!targets.length) {
+        showToast('No loads are waiting on miles.', 'info');
+        return;
+      }
+      const btn = document.getElementById('fill-miles-btn');
+      const label = btn ? btn.textContent : '';
+      if (btn) btn.disabled = true;
+      const before = new Map(targets.map(l => [l.id, `${l.miles}|${l.pickupAddress}|${l.destinationAddress}`]));
+      // Fill in the plant address (Clemens, Leidy's...) before measuring
+      targets.forEach(l => {
+        const drop = resolveDropOff(l.destination, l.destinationAddress, l.rawClipping);
+        l.destination = drop.destination || l.destination;
+        l.destinationAddress = drop.destinationAddress;
+      });
+      const warnings = await fillGoogleMiles(targets, (n, total) => {
+        if (btn) btn.textContent = `Getting Miles ${n} of ${total}...`;
+      });
+      const changed = targets.filter(l => before.get(l.id) !== `${l.miles}|${l.pickupAddress}|${l.destinationAddress}`);
+      if (changed.length) await saveLoads(changed);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+      window.__modDispatcher?.renderDispatcherDashboard?.();
+      const updated = changed.filter(l => Number(l.miles) !== 65).length;
+      showToast(`Updated loaded miles on ${updated} of ${targets.length} load${targets.length === 1 ? '' : 's'}.`, updated ? 'success' : 'info');
+      warnings.forEach(w => showToast(w, 'error'));
+    }
+    window.fillMilesForAllLoads = fillMilesForAllLoads;
 
     // Parser for "SCHEDULED HOGS TO BE PICKED UP BY" sheets (P: / A: rows):
     //   P: <pickup date> <time> <hogs> [driver] <move #> <producer> <Y/N> <kill date>
@@ -2388,11 +2452,199 @@
       });
     }
 
+    // How loads are usually typed in by hand:
+    //   "Load at Jon Stauffer at 5, load 170 for leidys at 9"
+    //   = pick up at Jon Stauffer at 5:00 AM, 170 hogs for Leidy's, arrive 9:00 AM.
+    // Times are AM unless "pm" is written. Several loads can go on separate lines
+    // or one after another ("... at 9. Load at King Farm at 6, ...").
+    const PHRASE_TIME = String.raw`\d{1,2}(?::\d{2})?\s*(?:[ap]\.?\s?m\.?)?`;
+    const LOAD_PHRASE_RE = new RegExp(
+      String.raw`^\s*load(?:ing)?\s+(?:at|from)\s+(.+?)\s+(?:at|@)\s+(${PHRASE_TIME})\s*[,;]?\s*` +
+        String.raw`(?:(?:and\s+)?load\s+(\d{1,4})\s*(?:hogs?|hd|head|pigs?)?\s+)?` +
+        String.raw`(?:(?:for|to)\s+(.+?))?` +
+        String.raw`(?:\s+(?:at|@)\s+(${PHRASE_TIME}))?\s*[.,;]?\s*$`,
+      'i'
+    );
+
+    // "5" -> "5:00 AM", "5:30" -> "5:30 AM", "2pm" -> "2:00 PM"
+    function phraseTimeTo24(t) {
+      const m = String(t || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?/i);
+      if (!m) return '';
+      const mer = m[3] ? (m[3].toLowerCase() === 'p' ? 'PM' : 'AM') : 'AM';
+      return normalizeTo24Hr(`${m[1]}:${m[2] || '00'} ${mer}`, '');
+    }
+
+    export function parseManualLoadPhrases(text) {
+      const segments = String(text || '')
+        .split(/\r?\n|(?<=[.;])\s+(?=load\b)|(?<=\S)\s+(?=load(?:ing)?\s+(?:at|from)\b)/i)
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (!segments.length) return null;
+      const loads = [];
+      const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      for (const rawSeg of segments) {
+        // A date can be added anywhere: "tomorrow", "today", "on 12/14", "12/14"
+        let date = '';
+        let seg = rawSeg;
+        const dm = seg.match(/\s*(?:\bon\s+)?\b(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/i);
+        if (dm) {
+          date = normalizeSheetDate(dm[1], '');
+          seg = seg.replace(dm[0], ' ');
+        } else if (/\btomorrow\b/i.test(seg)) {
+          const d = new Date();
+          d.setDate(d.getDate() + 1);
+          date = isoDay(d);
+        } else if (/\btoday\b/i.test(seg)) {
+          date = isoDay(new Date());
+        }
+        seg = seg.replace(/\s*\b(?:today|tomorrow)\b\s*,?/gi, ' ').replace(/\s+/g, ' ').trim();
+
+        const m = seg.match(LOAD_PHRASE_RE);
+        if (!m) return null; // not this format: let the other readers try
+        const pickupTime = phraseTimeTo24(m[2]);
+        // No arrival time given: plan on about 3 hours after pickup
+        let dropoffTime = m[5] ? phraseTimeTo24(m[5]) : '';
+        if (!dropoffTime && pickupTime) {
+          const [h, mi] = pickupTime.split(':').map(Number);
+          const total = (h * 60 + mi + 180) % (24 * 60);
+          dropoffTime = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+        }
+        loads.push({
+          moveNumber: '',
+          splitTag: '',
+          date,
+          pickupTime,
+          dropoffTime,
+          pickupFarm: m[1].trim(),
+          pickupAddress: '',
+          farmerPhone: '',
+          destination: (m[4] || '').trim(),
+          destinationAddress: '',
+          livestock: m[3] ? `${m[3]} Hogs` : '',
+          miles: null,
+          rawClipping: rawSeg
+        });
+      }
+      return loads;
+    }
+
+    // Loads typed in by hand ("Smith Farm 6:00am to Clemens 12/12, 160 hogs").
+    // One load per paragraph, or per line when each line has its own time.
+    const FREE_TIME_RE = /\b\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?|\b\d{1,2}\s*[ap]\.?m\.?\b|(?<=\b(?:at|@)\s)\d{1,2}\b(?!\s*\/)/gi;
+    const FREE_SHORT_DATE_RE = /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{4}-\d{1,2}-\d{1,2}\b/;
+    const FREE_STOCK_RE = /\b(\d{1,4})\s*(hd|head|hogs?|pigs?|sows?|boars?|gilts?|feeders?|culls?|cattle|cows?|steers?|calves|sheep|goats?)\b/i;
+
+    export function parseFreeTypedLoads(text) {
+      const groups = [];
+      let cur = [];
+      let curHasTime = false;
+      String(text || '')
+        .split(/\r?\n/)
+        .forEach(raw => {
+          const ln = raw.trim();
+          if (!ln) {
+            if (cur.length) groups.push(cur);
+            cur = [];
+            curHasTime = false;
+            return;
+          }
+          FREE_TIME_RE.lastIndex = 0;
+          const hasTime = FREE_TIME_RE.test(ln);
+          if (hasTime && curHasTime) {
+            groups.push(cur);
+            cur = [];
+            curHasTime = false;
+          }
+          cur.push(ln);
+          if (hasTime) curHasTime = true;
+        });
+      if (cur.length) groups.push(cur);
+
+      const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+      return groups
+        .map(lines => {
+          let t = lines.join(' ');
+          const raw = lines.join('\n');
+
+          const mv = t.match(/\b(?:move|mv)\s*#?\s*:?\s*(\d{4,10})/i);
+          if (mv) t = t.replace(mv[0], ' ');
+
+          const sp = t.match(/\bsplit\s+([a-z]{2,5})\b/i);
+          if (sp) t = t.replace(sp[0], ' ');
+
+          const phone = t.match(PHONE_RE);
+          if (phone) t = t.replace(phone[0], ' ');
+
+          const mi = t.match(/\b(\d{1,4}(?:\.\d+)?)\s*(?:mi|miles)\b/i);
+          if (mi) t = t.replace(mi[0], ' ');
+
+          const stock = t.match(FREE_STOCK_RE);
+          if (stock) t = t.replace(stock[0], ' ');
+
+          let date = '';
+          const dm = t.match(FREE_SHORT_DATE_RE);
+          if (dm) {
+            date = normalizeSheetDate(dm[0], '');
+            t = t.replace(dm[0], ' ');
+          } else if (/\btomorrow\b/i.test(t)) {
+            const d = new Date();
+            d.setDate(d.getDate() + 1);
+            date = iso(d);
+          } else if (/\btoday\b/i.test(t)) {
+            date = iso(new Date());
+          }
+          t = t.replace(/\b(?:today|tomorrow)\b/gi, ' ');
+
+          FREE_TIME_RE.lastIndex = 0;
+          // "5am" -> "5:00am" so the time reader understands it
+          // Bare times ("at 5") are AM unless pm is written
+          const times = [...t.matchAll(FREE_TIME_RE)].map(m => phraseTimeTo24(m[0]));
+          t = t.replace(FREE_TIME_RE, ' ');
+
+          // "to <plant>" names the drop-off; whatever is left before it is the farm
+          let destination = '';
+          const to = t.match(/(?:\bto\b|->|→)\s+([^,;|]+)/i);
+          if (to) {
+            destination = to[1].replace(/\b(?:at|@|on|by)\s*$/i, '').trim();
+            t = t.slice(0, to.index) + ' ' + t.slice(to.index + to[0].length);
+          }
+          const farm = t
+            .replace(/\b(?:pick\s*up|pickup|load|from|farm:|at|@|on|by|arrive|arrival|drop\s*off|p:|a:)\b/gi, ' ')
+            .replace(/[,;|]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .replace(/^[\s\-–:]+|[\s\-–:]+$/g, '')
+            .slice(0, 80);
+
+          if (!farm && !times.length && !mv) return null;
+          return {
+            moveNumber: mv ? mv[1] : '',
+            splitTag: sp ? `Split ${sp[1].toUpperCase()}` : '',
+            date,
+            pickupTime: times[0] || '',
+            dropoffTime: times[1] || '',
+            pickupFarm: farm,
+            pickupAddress: '',
+            farmerPhone: phone ? phone[0] : '',
+            destination,
+            destinationAddress: '',
+            livestock: stock
+              ? `${stock[1]} ${/^hd$/i.test(stock[2]) ? 'Head' : stock[2].charAt(0).toUpperCase() + stock[2].slice(1).toLowerCase()}`
+              : '',
+            miles: mi ? Number(mi[1]) : null,
+            rawClipping: raw
+          };
+        })
+        .filter(Boolean);
+    }
+
     // Offline parser used when there is no Gemini key or Gemini fails.
     // Leaves fields blank when it can't find them; defaults are applied later.
     export function parseDispatchTextLocally(text) {
       const scheduled = parseScheduledHogsSheet(text);
       if (scheduled && scheduled.length) return scheduled;
+      const phrased = parseManualLoadPhrases(text);
+      if (phrased && phrased.length) return phrased;
 
       const cleanedText = String(text || '').replace(/^\s*--- PAGE \d+(?: OF \d+)? ---\s*$/gim, '');
       const allLines = cleanedText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -2532,6 +2784,11 @@
           });
         }
       });
+      // No P/A rows at all: treat it as loads typed in by hand
+      if (!allLines.some(l => /^[PA]:?\s/i.test(l))) {
+        const typed = parseFreeTypedLoads(text);
+        if (typed.length) return typed;
+      }
       return results;
     }
 
@@ -2614,10 +2871,18 @@
         // "SCHEDULED HOGS TO BE PICKED UP BY" sheets (P:/A: rows) are read straight
         // from the PDF text: it's exact, fast and never skips a Move #.
         const scheduledLoads = parseScheduledHogsSheet(combinedText);
+        // Typed loads like "Load at Jon Stauffer at 5, load 170 for leidys at 9" are read directly too
+        const typedOnly = !pendingUploadText && !pendingUploadImage && pendingPdfPageImages.length === 0;
+        const phrasedLoads = typedOnly ? parseManualLoadPhrases(combinedText) : null;
         if (scheduledLoads && scheduledLoads.length) {
           rawExtracted = scheduledLoads;
+        } else if (phrasedLoads && phrasedLoads.length) {
+          rawExtracted = phrasedLoads;
         } else if (!apiKey) {
-          warnings.push('No Gemini API key saved in "Pay & AI", so the basic offline reader was used. Check every load against the sheet.');
+          // Only worth mentioning for an uploaded sheet; typed-in loads don't need Gemini
+          if (pendingUploadText || pendingUploadImage || pendingPdfPageImages.length) {
+            warnings.push('No Gemini API key saved in "Pay & AI", so the basic offline reader was used. Check every load against the sheet.');
+          }
           rawExtracted = parseDispatchTextLocally(combinedText);
         } else if (pendingPdfPageImages.length > 0) {
           const PAGES_PER_BATCH = 3;
@@ -2735,7 +3000,7 @@
         const deduped = deduplicateAndMergeLoads(rawExtracted);
         if (deduped.length === 0) {
           warnings.forEach(w => showToast(w, 'error'));
-          showToast('No loads found. Check your Gemini API key in "Pay & AI" or the dispatch format.', 'error');
+          showToast('No loads found in that text. To enter one load by hand, use "+ Add Load" instead.', 'error');
           return;
         }
 
@@ -2802,7 +3067,13 @@
           };
         });
 
-        if (usedTodayFallback) warnings.push("Some loads had no date on the sheet and were put on today's date. Check them.");
+        if (usedTodayFallback) {
+          warnings.push(
+            pendingUploadText || pendingUploadImage || pendingPdfPageImages.length
+              ? "Some loads had no date on the sheet and were put on today's date. Check them."
+              : 'No date was typed, so the load went on today. Add "tomorrow" or a date like 12/14 to put it on another day.'
+          );
+        }
 
         // Skip loads that are already on the board (e.g. the same PDF uploaded twice)
         const existingKeys = new Set(appState.loads.map(loadIdentityKey));
@@ -4184,6 +4455,7 @@
       document.getElementById('delete-confirm-pin-input').value = '';
       document.getElementById('delete-modal-pin-wrapper').classList.toggle('hidden', !needsPin);
       document.getElementById('two-step-delete-modal').classList.remove('hidden');
+      if (needsPin) setTimeout(() => document.getElementById('delete-confirm-pin-input')?.focus(), 50);
     }
 
     function requestDeleteLoadVerification(loadId) {
@@ -4192,11 +4464,14 @@
       if (!load) return;
       const partnerNote = splitGroup(load).length > 1 ? ' The other half of this split trailer stays on the board.' : '';
       const payNote = load.completed && !load.paidAt ? ' It is completed and not yet paid, so it will also disappear from payroll.' : '';
+      const liveNote = load.published ? ' This load is live, so it will also disappear from the driver\'s phone.' : '';
+      const label = load.moveNumber ? `Move #${load.moveNumber}` : load.pickupFarm || 'this load';
       openConfirmModal({
         action: { type: 'SINGLE_LOAD', loadId },
-        title: `Delete Move #${load.moveNumber || 'Load'}?`,
-        summary: `Permanently delete Move #${load.moveNumber || 'N/A'} (${load.pickupFarm} -> ${load.destination})? This cannot be undone.${partnerNote}${payNote}`,
-        confirmLabel: 'Yes, Permanently Delete'
+        title: `Delete ${load.published ? 'Live' : 'Draft'} Load ${load.moveNumber ? `#${load.moveNumber}` : ''}?`.replace(/\s+\?$/, '?'),
+        summary: `Permanently delete ${label} (${load.pickupFarm} -> ${load.destination})? This cannot be undone.${liveNote}${partnerNote}${payNote}`,
+        confirmLabel: 'Yes, Permanently Delete',
+        needsPin: true
       });
     }
 
@@ -4256,29 +4531,47 @@
       document.getElementById('two-step-delete-modal').classList.add('hidden');
     }
 
+    // Checks the PIN typed into the delete box. Returns true when it's right.
+    async function confirmDeletePin() {
+      const pinVal = val('delete-confirm-pin-input').trim();
+      if (!pinVal) {
+        showToast('Enter your Dispatcher PIN to delete.', 'error');
+        document.getElementById('delete-confirm-pin-input')?.focus();
+        return false;
+      }
+      let pinOk;
+      try {
+        pinOk = await verifyDispatcherPin(pinVal);
+      } catch (err) {
+        showToast(friendlyError(err, 'Could not check the PIN.'), 'error');
+        return false;
+      }
+      // null means the company has no PIN set yet, so there is nothing to check
+      if (pinOk === false) {
+        showToast('Incorrect Dispatcher PIN.', 'error');
+        const input = document.getElementById('delete-confirm-pin-input');
+        if (input) {
+          input.value = '';
+          input.focus();
+        }
+        return false;
+      }
+      return true;
+    }
+
     async function executeConfirmedDelete() {
       const action = uiState.pendingDeleteAction;
       if (uiState.session.role !== 'dispatcher' || !action) return;
 
       if (action.type === 'SINGLE_LOAD') {
+        if (!(await confirmDeletePin())) return;
         closeTwoStepDeleteModal();
+        closeLoadModal();
         appState.loads = appState.loads.filter(l => l.id !== action.loadId);
         renderDispatcherDashboard();
         if (await deleteLoadsByIds([action.loadId])) showToast('Load permanently deleted.', 'info');
       } else if (action.type === 'CLEAR_WEEK') {
-        const pinVal = val('delete-confirm-pin-input').trim();
-        let pinOk;
-        try {
-          pinOk = await verifyDispatcherPin(pinVal);
-        } catch (err) {
-          showToast(friendlyError(err, 'Could not check the PIN.'), 'error');
-          return;
-        }
-        // null means the company has no PIN set yet, so there is nothing to check
-        if (pinOk === false) {
-          showToast('Incorrect Dispatcher PIN.', 'error');
-          return;
-        }
+        if (!(await confirmDeletePin())) return;
         closeTwoStepDeleteModal();
         const toDelete = appState.loads.filter(l => !(l.completed && !l.paidAt));
         const ids = new Set(toDelete.map(l => l.id));
@@ -4338,6 +4631,7 @@
         document.getElementById(id).value = v ?? '';
       };
       document.getElementById('load-modal-title').textContent = existing ? `Edit Move #${existing.moveNumber || ''}` : 'Add Manual Load (Draft)';
+      document.getElementById('load-modal-delete-btn')?.classList.toggle('hidden', !existing);
       setVal('edit-load-id', existing ? existing.id : '');
       setVal('field-move-number', existing ? existing.moveNumber : '');
       setVal('field-date', existing ? existing.date : todayLocalIso());
