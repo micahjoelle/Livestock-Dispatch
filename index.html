@@ -965,6 +965,45 @@
         Boolean(normalizeSplitKey(b.splitTag));
     }
 
+    // Split pay rule: the halves of one split trailer (same Move #, same date, both
+    // tagged as splits) are paid ONCE when they come from the same farm. Halves from
+    // different farms are each paid. The half that carries the pay is the one with a
+    // custom pay, otherwise the first by split tag; the other halves count as $0.
+    const payFarmKey = f => String(f || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    export function splitPayOwner(load, allLoads) {
+      if (!load || !normalizeMoveKey(load.moveNumber) || !normalizeSplitKey(load.splitTag)) return load;
+      const farm = payFarmKey(load.pickupFarm);
+      const group = (allLoads || [])
+        .filter(l => (l.id === load.id || isSplitPartner(l, load)) && payFarmKey(l.pickupFarm) === farm);
+      if (!group.some(l => l.id === load.id)) group.push(load);
+      group.sort(
+        (a, b) =>
+          (a.customPay != null ? 0 : 1) - (b.customPay != null ? 0 : 1) ||
+          String(a.splitTag || '').localeCompare(String(b.splitTag || '')) ||
+          String(a.id).localeCompare(String(b.id))
+      );
+      return group[0];
+    }
+
+    export function effectiveLoadPay(load, allLoads) {
+      const owner = splitPayOwner(load, allLoads);
+      return owner && owner.id !== load.id ? 0 : Number(load.pay) || 0;
+    }
+
+    export function sumLoadPay(loads, allLoads) {
+      return (loads || []).reduce((s, l) => s + effectiveLoadPay(l, allLoads || loads), 0);
+    }
+
+    // "$240.00", or "$0.00 · paid on Split NAE" for the half that doesn't carry the pay
+    export function loadPayLabel(load, allLoads) {
+      const owner = splitPayOwner(load, allLoads);
+      if (owner && owner.id !== load.id) {
+        return `$0.00 <span class="text-[10px] font-bold text-slate-500">(paid on ${escapeHtml(owner.splitTag || 'other half')})</span>`;
+      }
+      return `$${(Number(load.pay) || 0).toFixed(2)}`;
+    }
+
     export function countDistinctTrailerLoads(loadsArr) {
       const seen = new Set();
       let count = 0;
@@ -1034,6 +1073,10 @@
       normalizeMoveKey,
       normalizeSplitKey,
       isSplitPartner,
+      splitPayOwner,
+      effectiveLoadPay,
+      sumLoadPay,
+      loadPayLabel,
       countDistinctTrailerLoads,
       estimateDriveMinutes,
       escapeHtml,
@@ -1561,7 +1604,9 @@
       normalizeSplitKey,
       isSplitPartner,
       countDistinctTrailerLoads,
-      estimateDriveMinutes
+      estimateDriveMinutes,
+      sumLoadPay,
+      loadPayLabel
     } = window.__modMath;
     const { appState, OVERFLOW } = window.__modStore;
 
@@ -1675,7 +1720,7 @@
             const drvLoads = appState.loads.filter(l => l.driverId === drv.id && !l.paidAt);
             const check = checkDriverEligibilityForLoad(drv, primary, drvLoads);
             const distinctCount = countDistinctTrailerLoads(drvLoads);
-            const totalPay = drvLoads.reduce((sum, l) => sum + (Number(l.pay) || 0), 0);
+            const totalPay = sumLoadPay(drvLoads, appState.loads);
             return { drv, check, distinctCount, totalPay };
           })
           .filter(entry => entry.check.ok)
@@ -2824,7 +2869,9 @@
       formatTime12Hr,
       formatDisplayDate,
       countDistinctTrailerLoads,
-      escapeHtml
+      escapeHtml,
+      sumLoadPay,
+      loadPayLabel
     } = window.__modMath;
     const { appState, uiState, OVERFLOW } = window.__modStore;
 
@@ -2871,7 +2918,7 @@
       appState.drivers.forEach(drv => {
         const drvLoads = loads.filter(l => l.driverId === drv.id);
         const trailerLoadCount = countDistinctTrailerLoads(drvLoads);
-        const totalPay = drvLoads.reduce((sum, l) => sum + (Number(l.pay) || 0), 0);
+        const totalPay = sumLoadPay(drvLoads, appState.loads);
         const isSelected = uiState.selectedDriverFilterId === drv.id;
 
         const card = document.createElement('div');
@@ -3037,7 +3084,7 @@
 
           <div class="flex items-center justify-between text-xs pt-1">
             <span class="font-semibold text-slate-600">${escapeHtml(load.livestock || 'Market Hogs')} &bull; ${escapeHtml(load.miles)} mi</span>
-            <span class="font-black text-base text-emerald-800">$${Number(load.pay || 0).toFixed(2)}</span>
+            <span class="font-black text-base text-emerald-800">${loadPayLabel(load, appState.loads)}</span>
           </div>
         </div>
 
@@ -3115,7 +3162,7 @@
           .filter(l => l.driverId === drv.id)
           .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
         if (drvCompleted.length === 0) return;
-        const totalPay = drvCompleted.reduce((s, l) => s + (Number(l.pay) || 0), 0);
+        const totalPay = sumLoadPay(drvCompleted, appState.loads);
         const trailerRuns = countDistinctTrailerLoads(drvCompleted);
 
         const block = document.createElement('div');
@@ -3158,7 +3205,7 @@
                     <td class="py-2 px-3 font-extrabold">#${escapeHtml(l.moveNumber)} ${l.splitTag ? `(${escapeHtml(l.splitTag)})` : ''}</td>
                     <td class="py-2 px-3">${escapeHtml(l.pickupFarm)} &rarr; ${escapeHtml(l.destination)}</td>
                     <td class="py-2 px-3 text-right">${escapeHtml(l.miles)} mi</td>
-                    <td class="py-2 px-3 text-right font-extrabold text-emerald-800">$${Number(l.pay || 0).toFixed(2)}</td>
+                    <td class="py-2 px-3 text-right font-extrabold text-emerald-800">${loadPayLabel(l, appState.loads)}</td>
                   </tr>`
                   )
                   .join('')}
@@ -3235,7 +3282,7 @@
         .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
 
       const totalLoads = countDistinctTrailerLoads(weekLoads);
-      const totalPay = weekLoads.reduce((s, l) => s + (Number(l.pay) || 0), 0);
+      const totalPay = sumLoadPay(weekLoads, appState.loads);
       const totalMiles = trailerMiles(weekLoads);
 
       const dayBlocks = days
@@ -3243,7 +3290,7 @@
           const dayLoads = weekLoads.filter(l => l.date === iso);
           const isOff = (drv.daysOff || []).includes(WEEK_DAY_NAMES[i]);
           const isToday = iso === isoFromDate(new Date());
-          const dayPay = dayLoads.reduce((s, l) => s + (Number(l.pay) || 0), 0);
+          const dayPay = sumLoadPay(dayLoads, appState.loads);
           const loadsHtml = dayLoads.length
             ? dayLoads
                 .map(l => {
@@ -3266,7 +3313,7 @@
                       <div class="text-slate-600">→ ${escapeHtml(l.destination || '')}</div>
                       <div class="flex items-center justify-between mt-0.5">
                         <span class="text-slate-600">${l.livestock ? `${escapeHtml(l.livestock)} • ` : ''}${escapeHtml(l.miles)} mi</span>
-                        <span class="font-black text-emerald-800">$${Number(l.pay || 0).toFixed(2)}</span>
+                        <span class="font-black text-emerald-800">${loadPayLabel(l, appState.loads)}</span>
                       </div>
                     </${tag}>`;
                 })
@@ -3398,7 +3445,9 @@
       formatTime12Hr,
       formatDisplayDate,
       countDistinctTrailerLoads,
-      escapeHtml
+      escapeHtml,
+      sumLoadPay,
+      loadPayLabel
     } = window.__modMath;
     const { appState, uiState } = window.__modStore;
 
@@ -3419,7 +3468,7 @@
         .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
 
       const trailerCount = countDistinctTrailerLoads(myLoads);
-      const totalPay = myLoads.reduce((sum, l) => sum + (Number(l.pay) || 0), 0);
+      const totalPay = sumLoadPay(myLoads, appState.loads);
       if (statsEl) {
         statsEl.textContent = `${trailerCount} assigned run${trailerCount === 1 ? '' : 's'} • $${totalPay.toFixed(2)} est. pay`;
       }
@@ -3454,7 +3503,7 @@
                   : ''
               }
             </div>
-            <span class="font-black text-lg text-emerald-800">$${Number(load.pay || 0).toFixed(2)}</span>
+            <span class="font-black text-lg text-emerald-800">${loadPayLabel(load, appState.loads)}</span>
           </div>
 
           <div class="space-y-3 text-sm">
@@ -3529,7 +3578,7 @@
   <!-- MODULE 7: AUTH, MODALS & GLOBAL EVENT BRIDGE                            -->
   <!-- ======================================================================= -->
   <script type="module" id="mod-main">
-    const { DAY_NAMES, escapeHtml, showToast, newId, todayLocalIso, isSplitPartner } = window.__modMath;
+    const { DAY_NAMES, escapeHtml, showToast, newId, todayLocalIso, isSplitPartner, sumLoadPay } = window.__modMath;
     const {
       supabase,
       appState,
@@ -4192,7 +4241,7 @@
         showToast('No unpaid completed loads to mark paid.', 'info');
         return;
       }
-      const total = targets.reduce((s, l) => s + (Number(l.pay) || 0), 0);
+      const total = sumLoadPay(targets, appState.loads);
       const who = driverId === 'ALL' ? 'all drivers' : findDriver(driverId)?.name || 'this driver';
       openConfirmModal({
         action: { type: 'MARK_PAID', loadIds: targets.map(l => l.id) },
