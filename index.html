@@ -692,7 +692,10 @@
         </div>
         <div>
           <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Pickup Farm Address</label>
-          <input type="text" id="field-pickup-address" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold" />
+          <div class="flex gap-1.5">
+            <input type="text" id="field-pickup-address" placeholder="Street address, or drop a pin" class="w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 font-semibold" />
+            <button type="button" onclick="openFarmPinModal(null)" class="shrink-0 rounded-xl border border-rose-300 bg-rose-50 px-2.5 text-[11px] font-extrabold text-rose-800 cursor-pointer">&#128205; Drop Pin</button>
+          </div>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -873,6 +876,29 @@
   </div>
 
   <!-- Modal 4: Two-Step Delete Verification -->
+  <!-- Drop a map pin for a farm with no address -->
+  <div id="farm-pin-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[60] flex items-center justify-center p-3 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[95vh]">
+      <div class="bg-haul-navy text-white px-5 py-3">
+        <h3 class="font-extrabold">&#128205; Drop a Pin for the Farm</h3>
+        <p id="farm-pin-subtitle" class="text-xs text-slate-300"></p>
+      </div>
+      <div class="p-3 space-y-2">
+        <div class="flex gap-1.5">
+          <input type="text" id="farm-pin-search" placeholder="Search a town or road (e.g. Mt Joy, PA)" onkeydown="if (event.key === 'Enter') searchFarmPinMap()" class="w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <button type="button" onclick="searchFarmPinMap()" class="shrink-0 bg-slate-800 text-white text-xs font-extrabold px-3 rounded-xl cursor-pointer">Search</button>
+          <button type="button" id="farm-pin-layer-btn" onclick="toggleFarmPinLayer()" class="shrink-0 bg-slate-100 border border-slate-300 text-slate-800 text-xs font-extrabold px-3 rounded-xl cursor-pointer">Satellite</button>
+        </div>
+        <div id="farm-pin-map" class="w-full h-[55vh] rounded-xl border border-slate-300 bg-slate-100"></div>
+        <p id="farm-pin-status" class="text-xs font-semibold text-slate-600">Tap the farm on the map to drop the pin. Drag it to adjust.</p>
+      </div>
+      <div class="bg-slate-50 px-5 py-3 border-t border-slate-200 flex justify-end gap-2">
+        <button type="button" onclick="closeFarmPinModal()" class="px-4 py-2 rounded-xl border border-slate-300 font-bold text-sm cursor-pointer">Cancel</button>
+        <button type="button" id="farm-pin-save-btn" onclick="saveFarmPin()" disabled class="bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Save Pin for This Farm</button>
+      </div>
+    </div>
+  </div>
+
   <div id="two-step-delete-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 no-print">
     <div class="bg-white rounded-2xl shadow-2xl border-2 border-red-300 w-full max-w-md overflow-hidden">
       <div class="bg-red-800 text-white px-5 py-4">
@@ -1031,6 +1057,57 @@
       return count;
     }
 
+    // ---------------------------------------------------------------------------
+    // Drive times between places (filled from Google Maps, saved in this browser)
+    // ---------------------------------------------------------------------------
+    export const ROUTE_CACHE_KEY = 'livestock_route_cache';
+    export const routeKey = (from, to) => `${from}|${to}`.toLowerCase().replace(/\s+/g, ' ').trim();
+    export function readRouteCache() {
+      try {
+        return JSON.parse(localStorage.getItem(ROUTE_CACHE_KEY) || '{}') || {};
+      } catch {
+        return {};
+      }
+    }
+    // { mi, min } for a trip already looked up, or null
+    export function cachedRoute(from, to) {
+      if (!from || !to) return null;
+      const hit = readRouteCache()[routeKey(from, to)];
+      return hit && Number(hit.min) > 0 ? hit : null;
+    }
+
+    // Wash bays used between back-to-back local loads (Pennsylvania plants)
+    export const LOCAL_WASHBAYS = [
+      { name: 'Freeport Rd wash bay (Lebanon)', address: '237 Freeport Rd, Lebanon, PA 17046' },
+      { name: 'School Rd wash bay (Denver)', address: '503 School Rd, Denver, PA 17517' },
+      { name: 'Schaeffer Rd wash bay (Lebanon)', address: '549 Schaeffer Rd, Lebanon, PA 17042' }
+    ];
+    export const UNLOAD_MINUTES = 60;
+    export const WASH_MINUTES = 60;
+    export const isLocalPlant = address => /\b(?:PA|Pennsylvania)\b/i.test(String(address || ''));
+
+    // A load leaves Pennsylvania when its plant (or its farm) is in another state
+    const US_STATE_CODES =
+      'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
+    const OTHER_STATE_NAMES = /\b(?:Michigan|Maryland|Ohio|New York|New Jersey|Delaware|Virginia|West Virginia|Indiana|Illinois|North Carolina|Iowa)\b/i;
+    function stateOutsidePA(address) {
+      const a = String(address || '');
+      if (!a.trim() || /\b(?:PA|Pennsylvania)\b/i.test(a)) return '';
+      const named = a.match(OTHER_STATE_NAMES);
+      if (named) return named[0];
+      const code = [...a.matchAll(/\b([A-Z]{2})\b/g)].map(m => m[1]).find(c => US_STATE_CODES.includes(c));
+      return code || '';
+    }
+    // '' for an in-state load, otherwise the place it goes, e.g. "Clemens Food Group - Coldwater, MI"
+    export function outOfStateLabel(load) {
+      // Only real addresses count; a load with no address is never flagged
+      const destState = stateOutsidePA(load.destinationAddress);
+      if (destState) return load.destination || load.destinationAddress;
+      const farmState = stateOutsidePA(load.pickupAddress);
+      if (farmState) return `${load.pickupFarm || 'pickup'} (${farmState})`;
+      return '';
+    }
+
     export function estimateDriveMinutes(miles) {
       const m = Math.max(5, Number(miles) || 60);
       return Math.round((m / 52) * 60);
@@ -1091,6 +1168,15 @@
       loadPayLabel,
       countDistinctTrailerLoads,
       estimateDriveMinutes,
+      ROUTE_CACHE_KEY,
+      routeKey,
+      readRouteCache,
+      cachedRoute,
+      LOCAL_WASHBAYS,
+      UNLOAD_MINUTES,
+      WASH_MINUTES,
+      isLocalPlant,
+      outOfStateLabel,
       escapeHtml,
       newId,
       showToast
@@ -1130,6 +1216,8 @@
       payMode: 'mile',
       rates: { ...DEFAULT_RATES },
       farmPayRates: {},
+      farmLocations: {},       // farm key -> { name, address, lat, lng }
+      driverWeekStats: [],     // saved weekly totals per driver (fairness history)
       drivers: [],
       loads: []
     };
@@ -1191,6 +1279,8 @@
         payMode: 'mile',
         rates: { ...DEFAULT_RATES },
         farmPayRates: {},
+        farmLocations: {},
+        driverWeekStats: [],
         drivers: [],
         loads: []
       });
@@ -1362,7 +1452,7 @@
       const seq = ++fetchSeq;
 
       try {
-        const [compRes, drvRes, loadRes, rateRes] = await Promise.all([
+        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes] = await Promise.all([
           supabase.from('companies').select('id, name, pay_mode, rates').eq('id', companyId).maybeSingle(),
           // The PIN column is never requested
           supabase
@@ -1373,6 +1463,16 @@
           supabase.from('loads').select('*').eq('company_id', companyId).order('load_date', { ascending: true }),
           isStaff()
             ? supabase.from('farm_pay_rates').select('farm_key, rate_amount').eq('company_id', companyId)
+            : Promise.resolve({ data: [], error: null }),
+          isStaff()
+            ? supabase.from('farm_locations').select('farm_key, farm_name, address, lat, lng').eq('company_id', companyId)
+            : Promise.resolve({ data: [], error: null }),
+          isStaff()
+            ? supabase
+                .from('driver_week_stats')
+                .select('driver_id, week_start, trailer_loads, pay, miles, quality')
+                .eq('company_id', companyId)
+                .gte('week_start', new Date(Date.now() - 1000 * 60 * 60 * 24 * 7 * 8).toISOString().slice(0, 10))
             : Promise.resolve({ data: [], error: null })
         ]);
 
@@ -1398,6 +1498,23 @@
             rateMap[r.farm_key] = Number(r.rate_amount);
           });
           appState.farmPayRates = rateMap;
+        }
+        if (!farmLocRes.error && Array.isArray(farmLocRes.data)) {
+          const locMap = {};
+          farmLocRes.data.forEach(r => {
+            locMap[r.farm_key] = { name: r.farm_name, address: r.address, lat: r.lat, lng: r.lng };
+          });
+          appState.farmLocations = locMap;
+        }
+        if (!weekStatRes.error && Array.isArray(weekStatRes.data)) {
+          appState.driverWeekStats = weekStatRes.data.map(r => ({
+            driverId: r.driver_id,
+            weekStart: r.week_start,
+            trailerLoads: Number(r.trailer_loads) || 0,
+            pay: Number(r.pay) || 0,
+            miles: Number(r.miles) || 0,
+            quality: Number(r.quality) || 0
+          }));
         }
 
         updateSyncIndicator('Live Synced', 'bg-emerald-400');
@@ -1516,6 +1633,55 @@
       });
     }
 
+    // Remembers where a farm is (an address, or a pin dropped on the map)
+    export function saveFarmLocation(farmName, address, lat = null, lng = null) {
+      const key = normalizeFarmKey(farmName);
+      const addr = String(address || '').trim();
+      if (!key || !addr) return Promise.resolve(false);
+      appState.farmLocations[key] = { name: farmName, address: addr, lat, lng };
+      return runWrite('farm location', async companyId => {
+        const { error } = await supabase.from('farm_locations').upsert(
+          {
+            company_id: companyId,
+            farm_key: key,
+            farm_name: String(farmName || '').trim(),
+            address: addr,
+            lat,
+            lng,
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'company_id,farm_key' }
+        );
+        if (error) throw error;
+      });
+    }
+
+    // Keeps each driver's weekly totals so fairness carries over after loads are cleared
+    export function saveDriverWeekStats(rows) {
+      const list = (rows || []).filter(r => r && r.driverId && r.weekStart);
+      if (!list.length) return Promise.resolve(true);
+      list.forEach(r => {
+        appState.driverWeekStats = appState.driverWeekStats.filter(x => !(x.driverId === r.driverId && x.weekStart === r.weekStart));
+        appState.driverWeekStats.push(r);
+      });
+      return runWrite('weekly totals', async companyId => {
+        const { error } = await supabase.from('driver_week_stats').upsert(
+          list.map(r => ({
+            company_id: companyId,
+            driver_id: r.driverId,
+            week_start: r.weekStart,
+            trailer_loads: r.trailerLoads,
+            pay: Number(r.pay.toFixed(2)),
+            miles: Number(r.miles.toFixed(1)),
+            quality: Number(r.quality.toFixed(3)),
+            updated_at: new Date().toISOString()
+          })),
+          { onConflict: 'company_id,driver_id,week_start' }
+        );
+        if (error) throw error;
+      });
+    }
+
     // ---------------------------------------------------------------------------
     // Realtime: any change by anyone triggers one debounced reload. Reloads wait
     // until this screen's own saves have finished, so they never undo local edits.
@@ -1547,6 +1713,7 @@
         .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'companies', filter: `id=eq.${companyId}` }, scheduleRefetch)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_pay_rates', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_locations', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .subscribe(status => {
           if (status === 'SUBSCRIBED') updateSyncIndicator('Live Synced', 'bg-emerald-400');
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') updateSyncIndicator('Live Updates Paused', 'bg-amber-400');
@@ -1597,6 +1764,8 @@
       deleteDriverById,
       saveCompanySettings,
       saveFarmRateMemory,
+      saveFarmLocation,
+      saveDriverWeekStats,
       scheduleRefetch,
       subscribeToTenantRealtime,
       initCloudSync
@@ -1617,10 +1786,173 @@
       isSplitPartner,
       countDistinctTrailerLoads,
       estimateDriveMinutes,
+      cachedRoute,
+      LOCAL_WASHBAYS,
+      UNLOAD_MINUTES,
+      WASH_MINUTES,
+      isLocalPlant,
       sumLoadPay,
-      loadPayLabel
+      loadPayLabel,
+      effectiveLoadPay
     } = window.__modMath;
     const { appState, OVERFLOW } = window.__modStore;
+
+    // ---------------------------------------------------------------------------
+    // Fairness: spread runs, pay and the "good" loads (high pay for few miles)
+    // evenly, and make up next week for whoever got the good ones this week.
+    // ---------------------------------------------------------------------------
+    const pad2b = n => String(n).padStart(2, '0');
+    export function weekStartOf(iso) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+      if (!m) return '';
+      const d = new Date(+m[1], +m[2] - 1, +m[3]);
+      d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      return `${d.getFullYear()}-${pad2b(d.getMonth() + 1)}-${pad2b(d.getDate())}`;
+    }
+    function shiftWeek(mondayIso, weeks) {
+      const [y, mo, d] = mondayIso.split('-').map(Number);
+      const dt = new Date(y, mo - 1, d + 7 * weeks);
+      return `${dt.getFullYear()}-${pad2b(dt.getMonth() + 1)}-${pad2b(dt.getDate())}`;
+    }
+
+    // One entry per trailer (split halves together): pay counted once, miles once
+    function trailersOf(loads) {
+      const map = new Map();
+      loads.forEach(l => {
+        const mv = normalizeMoveKey(l.moveNumber);
+        const key = mv && normalizeSplitKey(l.splitTag) ? `${mv}__${l.date}` : l.id;
+        const t = map.get(key) || { driverId: l.driverId, pay: 0, miles: 0, date: l.date };
+        t.pay += effectiveLoadPay(l, appState.loads);
+        t.miles = Math.max(t.miles, Number(l.miles) || 0);
+        map.set(key, t);
+      });
+      return [...map.values()];
+    }
+    const ppm = t => (t.miles > 0 ? t.pay / t.miles : 0);
+    function median(nums) {
+      const a = nums.filter(n => n > 0).sort((x, y) => x - y);
+      if (!a.length) return 0;
+      const mid = Math.floor(a.length / 2);
+      return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2;
+    }
+
+    // Typical pay per mile for a week (with any loads still being assigned)
+    function weekBaseline(mondayIso, extraTrailers = []) {
+      const week = appState.loads.filter(l => weekStartOf(l.date) === mondayIso);
+      const trailers = [...trailersOf(week), ...extraTrailers.filter(t => weekStartOf(t.date) === mondayIso)];
+      const avgPay = trailers.length ? trailers.reduce((s, t) => s + t.pay, 0) / trailers.length : 0;
+      return { medianPpm: median(trailers.map(ppm)), avgPay };
+    }
+
+    // A trailer's quality: 1.0 = typical pay per mile, 1.3 = 30% better than typical
+    const qualityOf = (t, medianPpm) => (medianPpm > 0 && t.miles > 0 ? ppm(t) / medianPpm : 1);
+
+    // A driver's week: runs, pay, miles, and how much better than typical their loads were
+    export function driverWeekSummary(driverId, mondayIso, baseline = null) {
+      const loads = appState.loads.filter(l => l.driverId === driverId && weekStartOf(l.date) === mondayIso);
+      const base = baseline || weekBaseline(mondayIso);
+      const trailers = trailersOf(loads);
+      return {
+        driverId,
+        weekStart: mondayIso,
+        trailerLoads: trailers.length,
+        pay: trailers.reduce((s, t) => s + t.pay, 0),
+        miles: trailers.reduce((s, t) => s + t.miles, 0),
+        quality: trailers.reduce((s, t) => s + (qualityOf(t, base.medianPpm) - 1), 0)
+      };
+    }
+
+    // Good-load surplus from the last two weeks (saved totals used once loads are cleared)
+    export function driverCarryover(driverId, mondayIso) {
+      let total = 0;
+      [1, 2].forEach((back, i) => {
+        const wk = shiftWeek(mondayIso, -back);
+        const live = appState.loads.some(l => l.driverId === driverId && weekStartOf(l.date) === wk);
+        const q = live
+          ? driverWeekSummary(driverId, wk).quality
+          : appState.driverWeekStats?.find(r => r.driverId === driverId && r.weekStart === wk)?.quality || 0;
+        total += q * (i === 0 ? 1 : 0.5);
+      });
+      return total;
+    }
+
+    // Lower is a better fit. Balances: number of runs first, then weekly pay, then
+    // who gets the good loads (this week and the last two).
+    function fairnessCost(driverId, trailer, baseline) {
+      const mon = weekStartOf(trailer.date);
+      const wk = driverWeekSummary(driverId, mon, baseline);
+      const carry = driverCarryover(driverId, mon);
+      const q = qualityOf(trailer, baseline.medianPpm);
+      const payUnits = baseline.avgPay > 0 ? wk.pay / baseline.avgPay : wk.trailerLoads;
+      return wk.trailerLoads + 0.5 * payUnits + 1.5 * (q - 1) * (wk.quality + 0.5 * carry);
+    }
+
+    const fmtMinutes = m => {
+      const h = Math.floor(m / 60);
+      const mm = Math.round(m % 60);
+      return h ? `${h}h${mm ? ` ${mm}m` : ''}` : `${mm}m`;
+    };
+
+    // Time a truck needs between delivering one load and picking up the next:
+    // 1 hr unloading + drive from the plant to a wash bay + 1 hr washing + drive
+    // from the wash bay to the next farm. Local (PA) plants use the closest of the
+    // Denver / Fredericksburg / Myerstown wash bays, using Google Maps drive times.
+    export function turnaroundNeeded(prev, next) {
+      const plant = String(prev.destinationAddress || prev.destination || '').trim();
+      const farm = String(next.pickupAddress || '').trim();
+      const local = isLocalPlant(plant);
+      // Rough guess when Google times aren't available yet (or no farm address)
+      const guessDrive = estimateDriveMinutes(next.miles) + 20;
+      const guess = { minutes: UNLOAD_MINUTES + WASH_MINUTES + guessDrive, wash: null, local, exact: false };
+      if (!plant || !farm) return guess;
+
+      if (local) {
+        let best = null;
+        LOCAL_WASHBAYS.forEach(w => {
+          const toWash = cachedRoute(plant, w.address);
+          const toFarm = cachedRoute(w.address, farm);
+          if (!toWash || !toFarm) return;
+          const total = UNLOAD_MINUTES + toWash.min + WASH_MINUTES + toFarm.min;
+          if (!best || total < best.minutes) best = { minutes: total, wash: w, local, exact: true };
+        });
+        return best || guess;
+      }
+
+      // Out-of-state plant: no local wash bay; unload, wash, then drive to the next farm
+      const direct = cachedRoute(plant, farm);
+      return direct ? { minutes: UNLOAD_MINUTES + WASH_MINUTES + direct.min, wash: null, local, exact: true } : guess;
+    }
+
+    // Closest local wash bay to a plant (used when the next farm has no address)
+    export function nearestWashbay(plantAddress) {
+      if (!isLocalPlant(plantAddress)) return null;
+      let best = null;
+      LOCAL_WASHBAYS.forEach(w => {
+        const r = cachedRoute(plantAddress, w.address);
+        if (r && (!best || r.min < best.min)) best = { ...w, min: r.min };
+      });
+      return best;
+    }
+
+    // Checks two runs of the same driver. Returns '' when they fit, otherwise why not.
+    export function turnaroundConflict(a, b) {
+      if (isSplitPartner(a, b)) return '';
+      const ia = loadInterval(a);
+      const ib = loadInterval(b);
+      if (Math.abs(ia.day - ib.day) > 1) return '';
+      const label = l => (l.moveNumber ? `Move #${l.moveNumber}` : l.pickupFarm || 'another load');
+      if (ia.absStart < ib.absEnd && ib.absStart < ia.absEnd) return `Overlaps ${label(b)}`;
+      const [first, second, iFirst, iSecond] = ia.absEnd <= ib.absStart ? [a, b, ia, ib] : [b, a, ib, ia];
+      const gap = iSecond.absStart - iFirst.absEnd;
+      const need = turnaroundNeeded(first, second);
+      if (gap < need.minutes) {
+        return (
+          `Not enough time between ${label(first)} and ${label(second)}: ${fmtMinutes(gap)} between drop-off and pickup, ` +
+          `needs ${fmtMinutes(need.minutes)} (1h unload, ${need.wash ? `drive to ${need.wash.name}, ` : ''}1h wash, drive to farm${need.exact ? '' : ', estimated'})`
+        );
+      }
+      return '';
+    }
 
     const NIGHT_START = 21 * 60; // 9:00 PM
     const NIGHT_END = 4 * 60;    // 4:00 AM
@@ -1668,19 +2000,12 @@
         }
       }
 
-      const buffer = WASHOUT_MINUTES + 35;
       for (const other of existingLoadsForDriver) {
         if (other.id === candidateLoad.id) continue;
         if (other.paidAt) continue;
         // Other half of the same split trailer rides together, no washout needed
-        if (isSplitPartner(other, candidateLoad)) continue;
-
-        const o = loadInterval(other);
-        // Only loads within a day either side can collide (covers runs past midnight)
-        if (Math.abs(o.day - cand.day) > 1) continue;
-        if (!(cand.absEnd + buffer <= o.absStart || o.absEnd + buffer <= cand.absStart)) {
-          return { ok: false, reason: `Schedule/washout overlap with Move #${other.moveNumber || 'run'}` };
-        }
+        const conflict = turnaroundConflict(candidateLoad, other);
+        if (conflict) return { ok: false, reason: conflict };
       }
 
       return { ok: true, reason: 'Available' };
@@ -1711,7 +2036,26 @@
         }
       });
 
-      groups.forEach(group => {
+      // Fairness baselines per week, including the loads being assigned now
+      const groupTrailers = groups.map(g => {
+        const t = trailersOf(g)[0] || { pay: 0, miles: 0, date: g[0].date };
+        return { ...t, date: g[0].date };
+      });
+      const baselines = new Map();
+      const baselineFor = mondayIso => {
+        if (!baselines.has(mondayIso)) baselines.set(mondayIso, weekBaseline(mondayIso, groupTrailers));
+        return baselines.get(mondayIso);
+      };
+      // Hand out the best-paying-per-mile loads first so they get spread around
+      const order = groups
+        .map((g, i) => ({ g, t: groupTrailers[i] }))
+        .sort((a, b) => {
+          const qa = qualityOf(a.t, baselineFor(weekStartOf(a.t.date)).medianPpm);
+          const qb = qualityOf(b.t, baselineFor(weekStartOf(b.t.date)).medianPpm);
+          return qb - qa;
+        });
+
+      order.forEach(({ g: group, t: trailer }) => {
         const primary = group[0];
 
         // If the other half of this split is already on the board with a driver, follow it
@@ -1727,16 +2071,17 @@
           return;
         }
 
+        const baseline = baselineFor(weekStartOf(primary.date));
         const rankedDrivers = appState.drivers
           .map(drv => {
             const drvLoads = appState.loads.filter(l => l.driverId === drv.id && !l.paidAt);
             const check = checkDriverEligibilityForLoad(drv, primary, drvLoads);
-            const distinctCount = countDistinctTrailerLoads(drvLoads);
+            const cost = check.ok ? fairnessCost(drv.id, trailer, baseline) : Infinity;
             const totalPay = sumLoadPay(drvLoads, appState.loads);
-            return { drv, check, distinctCount, totalPay };
+            return { drv, check, cost, totalPay };
           })
           .filter(entry => entry.check.ok)
-          .sort((a, b) => a.distinctCount - b.distinctCount || a.totalPay - b.totalPay);
+          .sort((a, b) => a.cost - b.cost || a.totalPay - b.totalPay);
 
         const chosenDriverId = rankedDrivers.length > 0 ? rankedDrivers[0].drv.id : OVERFLOW;
         group.forEach(item => {
@@ -1752,7 +2097,13 @@
 
     window.__modBalancer = {
       checkDriverEligibilityForLoad,
-      autoBalanceIncomingBatch
+      autoBalanceIncomingBatch,
+      turnaroundConflict,
+      turnaroundNeeded,
+      nearestWashbay,
+      weekStartOf,
+      driverWeekSummary,
+      driverCarryover
     };
   </script>
 
@@ -1765,9 +2116,14 @@
       normalizeSplitKey,
       todayLocalIso,
       newId,
-      showToast
+      showToast,
+      routeKey,
+      readRouteCache,
+      ROUTE_CACHE_KEY,
+      LOCAL_WASHBAYS,
+      isLocalPlant
     } = window.__modMath;
-    const { appState, OVERFLOW, isStaff, calculateLoadPay, saveLoads } = window.__modStore;
+    const { appState, OVERFLOW, isStaff, calculateLoadPay, saveLoads, normalizeFarmKey } = window.__modStore;
     const { autoBalanceIncomingBatch } = window.__modBalancer;
 
     let pendingUploadText = '';
@@ -2199,7 +2555,6 @@
     const KNOWN_PLANTS = [
       { match: /\bleid(?:y|ie|ey)'?s?\b/i, name: "Leidy's LLC", address: '266 W Cherry Ln, Souderton, PA' }
     ];
-    const MILES_CACHE_KEY = 'livestock_miles_cache';
 
     // Company Google Maps key (Routes API only, locked to livestock-dispatch.netlify.app),
     // so miles work on every computer. A key typed into "Pay & AI" replaces it.
@@ -2226,22 +2581,7 @@
       return { destination: dest, destinationAddress: addr };
     }
 
-    function readMilesCache() {
-      try {
-        return JSON.parse(localStorage.getItem(MILES_CACHE_KEY) || '{}') || {};
-      } catch {
-        return {};
-      }
-    }
-    function writeMilesCache(cache) {
-      try {
-        localStorage.setItem(MILES_CACHE_KEY, JSON.stringify(cache));
-      } catch {
-        // storage full or blocked: miles still work, just not cached
-      }
-    }
-
-    // Returns { miles } or { error }. Same farm + plant is only looked up once.
+    // Returns { miles, minutes } or { error }. Each trip is only looked up once.
     export async function getDrivingMiles(origin, destination) {
       const apiKey = gmapsKey();
       const from = String(origin || '').trim();
@@ -2249,9 +2589,15 @@
       if (!apiKey) return { error: 'No Google Maps API key saved in "Pay & AI".' };
       if (!from || !to) return { error: 'Pickup address or drop-off address is missing.' };
 
-      const cacheKey = `${from}|${to}`.toLowerCase().replace(/\s+/g, ' ');
-      const cache = readMilesCache();
-      if (Number(cache[cacheKey]) > 0) return { miles: Number(cache[cacheKey]) };
+      const key = routeKey(from, to);
+      const cache = readRouteCache();
+      if (Number(cache[key]?.mi) > 0 && Number(cache[key]?.min) > 0) return { miles: cache[key].mi, minutes: cache[key].min };
+
+      // A dropped map pin ("40.12345, -76.54321") is sent as exact coordinates
+      const waypoint = text => {
+        const m = String(text).match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
+        return m ? { location: { latLng: { latitude: Number(m[1]), longitude: Number(m[2]) } } } : { address: text };
+      };
 
       let res;
       try {
@@ -2260,11 +2606,11 @@
           headers: {
             'Content-Type': 'application/json',
             'X-Goog-Api-Key': apiKey,
-            'X-Goog-FieldMask': 'routes.distanceMeters'
+            'X-Goog-FieldMask': 'routes.distanceMeters,routes.duration'
           },
           body: JSON.stringify({
-            origin: { address: from },
-            destination: { address: to },
+            origin: waypoint(from),
+            destination: waypoint(to),
             travelMode: 'DRIVE',
             units: 'IMPERIAL'
           })
@@ -2280,15 +2626,59 @@
         } catch {
           // keep the HTTP status
         }
-        return { error: `Google Maps: ${msg}`, fatal: res.status === 400 || res.status === 401 || res.status === 403 };
+        return { error: `Google Maps: ${msg}`, fatal: res.status === 400 || res.status === 401 || res.status === 403 || res.status === 429 };
       }
 
-      const meters = Number((await res.json())?.routes?.[0]?.distanceMeters);
+      const route = (await res.json())?.routes?.[0];
+      const meters = Number(route?.distanceMeters);
       if (!(meters > 0)) return { error: 'Google Maps could not find a route for that address.' };
       const miles = Number((meters / 1609.344).toFixed(1));
-      cache[cacheKey] = miles;
-      writeMilesCache(cache);
-      return { miles };
+      // Car drive time plus 15% for a loaded truck
+      const minutes = Math.round((parseInt(route?.duration, 10) || 0) / 60 * 1.15) || Math.round((miles / 50) * 60);
+      const fresh = readRouteCache();
+      fresh[key] = { mi: miles, min: minutes };
+      try {
+        localStorage.setItem(ROUTE_CACHE_KEY, JSON.stringify(fresh));
+      } catch {
+        // storage full or blocked: still works, just not remembered
+      }
+      return { miles, minutes };
+    }
+
+    // Looks up (once) the drive times the back-to-back check needs: each local plant
+    // to each wash bay, and each wash bay to each farm. Out-of-state plants are
+    // measured straight to the farms of other loads that day.
+    export async function prepareTurnaroundTimes(loads, onProgress) {
+      if (!gmapsKey()) return;
+      const pool = [...(loads || []), ...appState.loads.filter(l => !l.paidAt && !l.completed)];
+      const days = new Set((loads || []).map(l => l.date));
+      const nearby = pool.filter(l => {
+        if (!l.date) return false;
+        return [...days].some(d => Math.abs(new Date(l.date) - new Date(d)) <= 86400000);
+      });
+      const plants = new Set();
+      const farms = new Set();
+      nearby.forEach(l => {
+        const plant = String(l.destinationAddress || '').trim();
+        const farm = String(l.pickupAddress || '').trim();
+        if (plant) plants.add(plant);
+        if (farm) farms.add(farm);
+      });
+
+      const trips = [];
+      plants.forEach(p => {
+        if (isLocalPlant(p)) LOCAL_WASHBAYS.forEach(w => trips.push([p, w.address]));
+        else farms.forEach(f => trips.push([p, f]));
+      });
+      farms.forEach(f => LOCAL_WASHBAYS.forEach(w => trips.push([w.address, f])));
+
+      const cache = readRouteCache();
+      const todo = trips.filter(([a, b]) => !(Number(cache[routeKey(a, b)]?.min) > 0));
+      for (let i = 0; i < todo.length; i++) {
+        if (typeof onProgress === 'function') onProgress(i + 1, todo.length);
+        const r = await getDrivingMiles(todo[i][0], todo[i][1]);
+        if (r.fatal) break;
+      }
     }
 
     // Fills in Google Maps miles (and re-prices) for a batch of loads.
@@ -2302,8 +2692,12 @@
 
       // A farm with no address on the sheet borrows the address from an earlier load
       // from the same farm (e.g. one you fixed by hand)
-      const farmKey = f => String(f || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      const farmKey = f => normalizeFarmKey(f);
       const knownAddress = new Map();
+      // Saved farm locations (typed or dropped pins) come first
+      Object.entries(appState.farmLocations || {}).forEach(([k, v]) => {
+        if (v?.address) knownAddress.set(k, v.address);
+      });
       [...appState.loads, ...loads].forEach(l => {
         const addr = String(l.pickupAddress || '').trim();
         if (addr && l.pickupFarm && !knownAddress.has(farmKey(l.pickupFarm))) knownAddress.set(farmKey(l.pickupFarm), addr);
@@ -2336,7 +2730,7 @@
 
       if (stopError) warnings.push(`${stopError} Miles were not looked up; check your Google Maps key in "Pay & AI".`);
       if (noAddress.length) {
-        warnings.push(`No farm address on the sheet for ${noAddress.length} load${noAddress.length === 1 ? '' : 's'} (Move # ${noAddress.join(', ')}), so they kept 65 miles. Add the address and tap "Get Miles".`);
+        warnings.push(`No farm address on the sheet for ${noAddress.length} load${noAddress.length === 1 ? '' : 's'} (Move # ${noAddress.join(', ')}), so they kept 65 miles. Tap "Drop Pin" on those loads to mark the farm on a map; it's remembered next time.`);
       }
       if (failed.length) {
         warnings.push(`Google Maps couldn't find a route for Move # ${failed.join(', ')}. Check the address and tap "Get Miles".`);
@@ -3094,6 +3488,11 @@
         });
         warnings.push(...milesWarnings);
 
+        // Drive times for the unload -> wash bay -> next farm check on 2-load days
+        await prepareTurnaroundTimes(toAdd, (n, total) => {
+          if (btnText) btnText.textContent = `Checking Drive Times ${n} of ${total}...`;
+        });
+
         const res = autoBalanceIncomingBatch(toAdd);
         document.getElementById('dispatch-email-text').value = '';
         clearEmailUploadInputs();
@@ -3128,7 +3527,8 @@
       normalizeSheetDate,
       normalizeTo24Hr,
       getDrivingMiles,
-      resolveDropOff
+      resolveDropOff,
+      prepareTurnaroundTimes
     };
   </script>
 
@@ -3142,7 +3542,8 @@
       countDistinctTrailerLoads,
       escapeHtml,
       sumLoadPay,
-      loadPayLabel
+      loadPayLabel,
+      outOfStateLabel
     } = window.__modMath;
     const { appState, uiState, OVERFLOW } = window.__modStore;
 
@@ -3190,6 +3591,15 @@
         const drvLoads = loads.filter(l => l.driverId === drv.id);
         const trailerLoadCount = countDistinctTrailerLoads(drvLoads);
         const totalPay = sumLoadPay(drvLoads, appState.loads);
+        // Loaded miles counted once per trailer, and pay per mile, to spot uneven loads
+        const seenTrailer = new Set();
+        const totalMiles = drvLoads.reduce((sum, l) => {
+          const key = l.splitTag ? `${l.moveNumber}__${l.date}` : l.id;
+          if (seenTrailer.has(key)) return sum;
+          seenTrailer.add(key);
+          return sum + (Number(l.miles) || 0);
+        }, 0);
+        const perMile = totalMiles > 0 ? totalPay / totalMiles : 0;
         const isSelected = uiState.selectedDriverFilterId === drv.id;
 
         const card = document.createElement('div');
@@ -3209,6 +3619,9 @@
             <span class="text-[11px] font-semibold text-slate-500">
               ${drv.daysOff?.length ? `Off: ${escapeHtml(drv.daysOff.join(','))}` : 'Full Week'}
             </span>
+          </div>
+          <div class="mt-1 text-[11px] font-semibold text-slate-600">
+            ${Math.round(totalMiles)} loaded mi${perMile ? ` &bull; $${perMile.toFixed(2)}/mi` : ''}
           </div>
         `;
         grid.appendChild(card);
@@ -3313,8 +3726,26 @@
       ].join('');
       const id = escapeHtml(load.id);
 
+      // Two runs for one driver too close together (unload + wash bay + drive to next farm)
+      let timingWarning = '';
+      if (!isUnassigned && !load.completed && window.__modBalancer?.turnaroundConflict) {
+        for (const other of appState.loads) {
+          if (other.id === load.id || other.driverId !== load.driverId || other.paidAt || other.completed) continue;
+          const c = window.__modBalancer.turnaroundConflict(load, other);
+          if (c) {
+            timingWarning = c;
+            break;
+          }
+        }
+      }
+
       card.innerHTML = `
         <div class="space-y-2.5">
+          ${
+            timingWarning
+              ? `<div class="bg-red-50 border border-red-300 text-red-800 text-[11px] font-bold rounded-xl px-2.5 py-1.5">&#9888; ${escapeHtml(timingWarning)}</div>`
+              : ''
+          }
           <div class="flex flex-wrap items-center justify-between gap-1.5">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="bg-haul-navy text-white text-xs font-black px-2.5 py-0.5 rounded-md">Move #${escapeHtml(load.moveNumber || 'N/A')}</span>
@@ -3342,7 +3773,11 @@
                 <span>P: ${escapeHtml(load.pickupFarm)}</span>
                 <span class="text-haul-amber shrink-0">${escapeHtml(formatTime12Hr(load.pickupTime))}</span>
               </div>
-              ${load.pickupAddress ? `<div class="text-slate-500 mt-0.5">${escapeHtml(load.pickupAddress)}</div>` : ''}
+              ${
+                load.pickupAddress
+                  ? `<div class="text-slate-500 mt-0.5">${/^\s*-?\d{1,2}\.\d+\s*,\s*-?\d{1,3}\.\d+\s*$/.test(load.pickupAddress) ? '&#128205; Pin ' : ''}${escapeHtml(load.pickupAddress)}</div>`
+                  : `<button type="button" data-id="${id}" onclick="openFarmPinModal(this.dataset.id)" class="mt-1.5 inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 text-[11px] font-extrabold px-2.5 py-1 rounded-lg cursor-pointer">&#128205; No address &mdash; Drop Pin</button>`
+              }
             </div>
             <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
               <div class="flex justify-between gap-2 font-extrabold text-slate-900">
@@ -3544,6 +3979,26 @@
       }, 0);
     }
 
+    // Red box at the top of the week naming the days this driver leaves Pennsylvania
+    function outOfStateWeekBox(weekLoads) {
+      const seen = new Set();
+      const lines = [];
+      weekLoads.forEach(l => {
+        const where = outOfStateLabel(l);
+        if (!where || seen.has(`${l.date}|${where}`)) return;
+        seen.add(`${l.date}|${where}`);
+        const d = dateFromIso(l.date);
+        lines.push(
+          `<div><strong>${escapeHtml(d.toLocaleDateString('en-US', { weekday: 'long', month: 'numeric', day: 'numeric' }))}</strong> — ${escapeHtml(where)}${l.moveNumber ? ` (Move #${escapeHtml(l.moveNumber)})` : ''}</div>`
+        );
+      });
+      if (!lines.length) return '';
+      return `<div class="mt-3 bg-red-50 border-2 border-red-500 rounded-xl p-3 text-sm text-red-950 space-y-1">
+          <div class="text-xs font-black uppercase text-red-800">&#9888; Going out of state this week</div>
+          ${lines.join('')}
+        </div>`;
+    }
+
     function buildDriverWeekHtml(drv, mondayIso, forPrint = false) {
       const days = Array.from({ length: 7 }, (_, i) => addDaysIso(mondayIso, i));
       const sundayIso = days[6];
@@ -3614,6 +4069,7 @@
           </div>
           ${forPrint && appState.companyName ? `<div class="text-xs font-bold text-slate-500">${escapeHtml(appState.companyName)}</div>` : ''}
         </div>
+        ${outOfStateWeekBox(weekLoads)}
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2 mt-3 ${forPrint ? 'print-week-grid' : ''}">${dayBlocks}</div>`;
     }
 
@@ -3718,9 +4174,86 @@
       countDistinctTrailerLoads,
       escapeHtml,
       sumLoadPay,
-      loadPayLabel
+      loadPayLabel,
+      isLocalPlant,
+      isSplitPartner,
+      outOfStateLabel
     } = window.__modMath;
+
+    // Red box listing the days a driver goes out of state
+    function outOfStateBoxHtml(loads, title) {
+      const trips = [];
+      const seen = new Set();
+      loads
+        .filter(l => !l.completed)
+        .forEach(l => {
+          const where = outOfStateLabel(l);
+          if (!where) return;
+          const key = `${l.date}|${where}`;
+          if (seen.has(key)) return; // both halves of a split count once
+          seen.add(key);
+          trips.push({ date: l.date, where, time: l.pickupTime, move: l.moveNumber });
+        });
+      if (!trips.length) return '';
+      trips.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.time || '').localeCompare(b.time || ''));
+      const dayName = iso => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+        return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { weekday: 'long', month: 'numeric', day: 'numeric' }) : '';
+      };
+      return `<div class="bg-red-50 border-2 border-red-500 rounded-2xl p-4 space-y-1.5">
+          <div class="text-sm font-black uppercase text-red-800">&#9888; ${escapeHtml(title)}</div>
+          ${trips
+            .map(
+              t => `<div class="text-sm text-red-950"><strong>${escapeHtml(dayName(t.date))}</strong> — ${escapeHtml(t.where)} (pickup ${escapeHtml(formatTime12Hr(t.time))}${t.move ? `, Move #${escapeHtml(t.move)}` : ''})</div>`
+            )
+            .join('')}
+        </div>`;
+    }
     const { appState, uiState } = window.__modStore;
+
+    // On a day with more than one load: which wash bay to use after this load.
+    // Local (PA) plants only; out-of-state loads show no wash bay.
+    let washLookupDoneFor = '';
+    function washBayInstruction(load, myLoads) {
+      if (load.completed) return { html: '', needsLookup: false };
+      const plant = String(load.destinationAddress || '').trim();
+      if (!isLocalPlant(plant)) return { html: '', needsLookup: false };
+      const next = myLoads
+        .filter(
+          o =>
+            o.id !== load.id &&
+            !o.completed &&
+            o.date === load.date &&
+            !isSplitPartner(o, load) &&
+            (o.pickupTime || '') > (load.dropoffTime || '')
+        )
+        .sort((a, b) => (a.pickupTime || '').localeCompare(b.pickupTime || ''))[0];
+      if (!next) return { html: '', needsLookup: false };
+
+      const B = window.__modBalancer;
+      const need = B?.turnaroundNeeded ? B.turnaroundNeeded(load, next) : null;
+      const wash = need?.wash || B?.nearestWashbay?.(plant) || null;
+      const nextLabel = `Move #${next.moveNumber || 'N/A'} at ${next.pickupFarm || 'the next farm'} (${formatTime12Hr(next.pickupTime)})`;
+      if (!wash) {
+        return {
+          html: `<div class="bg-sky-50 border border-sky-300 rounded-xl p-3 text-xs text-sky-950 font-semibold">
+              You have another load today: ${escapeHtml(nextLabel)}. Finding the best wash bay...
+            </div>`,
+          needsLookup: true
+        };
+      }
+      const q = encodeURIComponent(wash.address);
+      return {
+        html: `<div class="bg-sky-50 border border-sky-300 rounded-xl p-3 space-y-1.5">
+            <div class="text-xs font-black uppercase text-sky-800">Then wash out (2nd load today)</div>
+            <div class="font-extrabold text-slate-900 text-sm">${escapeHtml(wash.name)}</div>
+            <div class="text-xs text-slate-600">${escapeHtml(wash.address)}</div>
+            <div class="text-xs text-slate-700">After unloading, wash here, then head to ${escapeHtml(nextLabel)}.</div>
+            <a href="https://www.google.com/maps/search/?api=1&query=${q}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 bg-sky-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">Navigate to Wash Bay</a>
+          </div>`,
+        needsLookup: !need?.exact
+      };
+    }
 
     export function renderDriverPrivatePortal() {
       const driver = appState.drivers.find(d => d.id === uiState.session.driverId);
@@ -3755,7 +4288,17 @@
         return;
       }
 
+      const outBox = outOfStateBoxHtml(myLoads, 'Going out of state');
+      if (outBox) {
+        const wrap = document.createElement('div');
+        wrap.innerHTML = outBox;
+        listEl.appendChild(wrap);
+      }
+
+      let needsWashLookup = false;
       myLoads.forEach(load => {
+        const washInfo = washBayInstruction(load, myLoads);
+        if (washInfo.needsLookup) needsWashLookup = true;
         const pickupMapQuery = encodeURIComponent(load.pickupAddress || load.pickupFarm || '');
         const dropoffMapQuery = encodeURIComponent(load.destinationAddress || load.destination || '');
         const telDigits = String(load.farmerPhone || '').replace(/[^\d+]/g, '');
@@ -3802,6 +4345,8 @@
                 <a href="https://www.google.com/maps/search/?api=1&query=${dropoffMapQuery}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">Navigate to Plant</a>
               </div>
             </div>
+
+            ${washInfo.html}
           </div>
 
           <div class="text-xs text-slate-600 font-semibold flex items-center justify-between">
@@ -3838,6 +4383,16 @@
         `;
         listEl.appendChild(card);
       });
+
+      // Look up the drive times once (on this phone), then show the wash bay
+      const signature = myLoads.map(l => `${l.id}:${l.pickupAddress}:${l.destinationAddress}:${l.pickupTime}`).join('|');
+      if (needsWashLookup && washLookupDoneFor !== signature && window.__modExtractor?.prepareTurnaroundTimes) {
+        washLookupDoneFor = signature;
+        window.__modExtractor
+          .prepareTurnaroundTimes(myLoads.filter(l => !l.completed))
+          .then(() => renderDriverPrivatePortal())
+          .catch(() => {});
+      }
     }
 
     window.__modDriverPortal = {
@@ -3869,7 +4424,10 @@
       deleteDriverById,
       saveCompanySettings,
       updateCompanyBadgeUI,
-      initCloudSync
+      initCloudSync,
+      saveFarmLocation,
+      normalizeFarmKey,
+      saveDriverWeekStats
     } = window.__modStore;
     const { autoBalanceIncomingBatch, checkDriverEligibilityForLoad } = window.__modBalancer;
     const {
@@ -3879,7 +4437,8 @@
       loadSampleEmailDispatch,
       parseAndAutoDispatchEmail,
       getDrivingMiles,
-      resolveDropOff
+      resolveDropOff,
+      prepareTurnaroundTimes
     } = window.__modExtractor;
     const {
       renderDispatcherDashboard,
@@ -4409,6 +4968,7 @@
 
       let warning = '';
       if (newDriverId !== OVERFLOW) {
+        await prepareTurnaroundTimes(group);
         const drv = findDriver(newDriverId);
         const others = appState.loads.filter(l => l.driverId === newDriverId && !groupIds.has(l.id));
         const check = checkDriverEligibilityForLoad(drv, target, others);
@@ -4435,6 +4995,8 @@
         showToast('Nothing to re-balance. Only Draft and Unassigned loads are re-balanced; live loads keep their driver.', 'info');
         return;
       }
+      showToast('Checking drive times between loads...', 'info');
+      await prepareTurnaroundTimes(toBalance);
       const ids = new Set(toBalance.map(l => l.id));
       appState.loads = appState.loads.filter(l => !ids.has(l.id));
       const res = autoBalanceIncomingBatch(toBalance);
@@ -4559,6 +5121,22 @@
       return true;
     }
 
+    // Saves each driver's weekly totals for the weeks these loads are in, so the
+    // fairness history survives after the loads are paid out or cleared
+    async function snapshotWeekStats(loads) {
+      const B = window.__modBalancer;
+      if (!B?.driverWeekSummary) return;
+      const weeks = new Set(loads.map(l => B.weekStartOf(l.date)).filter(Boolean));
+      const rows = [];
+      weeks.forEach(wk => {
+        appState.drivers.forEach(d => {
+          const sum = B.driverWeekSummary(d.id, wk);
+          if (sum.trailerLoads > 0) rows.push(sum);
+        });
+      });
+      await saveDriverWeekStats(rows);
+    }
+
     async function executeConfirmedDelete() {
       const action = uiState.pendingDeleteAction;
       if (uiState.session.role !== 'dispatcher' || !action) return;
@@ -4573,6 +5151,7 @@
       } else if (action.type === 'CLEAR_WEEK') {
         if (!(await confirmDeletePin())) return;
         closeTwoStepDeleteModal();
+        await snapshotWeekStats(appState.loads);
         const toDelete = appState.loads.filter(l => !(l.completed && !l.paidAt));
         const ids = new Set(toDelete.map(l => l.id));
         appState.loads = appState.loads.filter(l => !ids.has(l.id));
@@ -4596,6 +5175,7 @@
         closeTwoStepDeleteModal();
         const nowIso = new Date().toISOString();
         const targets = action.loadIds.map(findLoad).filter(Boolean);
+        await snapshotWeekStats(targets);
         targets.forEach(l => {
           l.paidAt = nowIso;
         });
@@ -4701,6 +5281,173 @@
       }
     }
 
+    // ---------------------------------------------------------------------------
+    // Drop a map pin for a farm with no address. The pin is saved for the farm, so
+    // every future load from that farm gets it automatically.
+    // ---------------------------------------------------------------------------
+    const PIN_RE = /^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/;
+    const pinState = { loadId: null, farmName: '', fromEditForm: false, map: null, marker: null, layers: null, satellite: false, latlng: null };
+
+    function loadLeaflet() {
+      if (window.L) return Promise.resolve(window.L);
+      return new Promise((resolve, reject) => {
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
+        document.head.appendChild(css);
+        const js = document.createElement('script');
+        js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+        js.onload = () => resolve(window.L);
+        js.onerror = () => reject(new Error('The map could not load. Check your internet connection.'));
+        document.head.appendChild(js);
+      });
+    }
+
+    function setPin(latlng) {
+      const L = window.L;
+      pinState.latlng = latlng;
+      if (!pinState.marker) {
+        pinState.marker = L.marker(latlng, { draggable: true }).addTo(pinState.map);
+        pinState.marker.on('dragend', e => setPin(e.target.getLatLng()));
+      } else {
+        pinState.marker.setLatLng(latlng);
+      }
+      document.getElementById('farm-pin-save-btn').disabled = false;
+      document.getElementById('farm-pin-status').textContent =
+        `Pin at ${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}. Drag it to adjust, then Save.`;
+    }
+
+    async function openFarmPinModal(loadId) {
+      if (!requireDispatcher()) return;
+      const fromEditForm = !loadId;
+      const load = loadId ? findLoad(loadId) : null;
+      const farmName = (load ? load.pickupFarm : val('field-pickup-farm')).trim();
+      if (!farmName || farmName === 'Pickup Farm') {
+        showToast('Enter the farm name first, so the pin can be saved for that farm.', 'error');
+        return;
+      }
+      Object.assign(pinState, { loadId, farmName, fromEditForm, latlng: null });
+      document.getElementById('farm-pin-subtitle').textContent = `${farmName} — saved for every future load from this farm.`;
+      document.getElementById('farm-pin-save-btn').disabled = true;
+      document.getElementById('farm-pin-status').textContent = 'Tap the farm on the map to drop the pin. Drag it to adjust.';
+      document.getElementById('farm-pin-search').value = '';
+      document.getElementById('farm-pin-modal').classList.remove('hidden');
+
+      let L;
+      try {
+        L = await loadLeaflet();
+      } catch (err) {
+        showToast(err.message, 'error');
+        return;
+      }
+      if (!pinState.map) {
+        pinState.layers = {
+          street: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '&copy; OpenStreetMap contributors'
+          }),
+          satellite: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            maxZoom: 19,
+            attribution: 'Imagery &copy; Esri'
+          })
+        };
+        pinState.map = L.map('farm-pin-map', { layers: [pinState.layers.street] }).setView([40.25, -76.4], 9);
+        pinState.map.on('click', e => setPin(e.latlng));
+      }
+      if (pinState.marker) {
+        pinState.map.removeLayer(pinState.marker);
+        pinState.marker = null;
+      }
+      // Start at the farm's saved pin, if it has one
+      const existing = (load?.pickupAddress || val('field-pickup-address') || appState.farmLocations[normalizeFarmKey(farmName)]?.address || '').match(PIN_RE);
+      setTimeout(() => {
+        pinState.map.invalidateSize();
+        if (existing) {
+          const ll = L.latLng(Number(existing[1]), Number(existing[2]));
+          pinState.map.setView(ll, 15);
+          setPin(ll);
+        } else {
+          pinState.map.setView([40.25, -76.4], 9);
+        }
+      }, 80);
+    }
+
+    function closeFarmPinModal() {
+      document.getElementById('farm-pin-modal').classList.add('hidden');
+    }
+
+    function toggleFarmPinLayer() {
+      if (!pinState.map) return;
+      pinState.satellite = !pinState.satellite;
+      const { street, satellite } = pinState.layers;
+      pinState.map.removeLayer(pinState.satellite ? street : satellite);
+      pinState.map.addLayer(pinState.satellite ? satellite : street);
+      document.getElementById('farm-pin-layer-btn').textContent = pinState.satellite ? 'Street Map' : 'Satellite';
+    }
+
+    async function searchFarmPinMap() {
+      const q = val('farm-pin-search').trim();
+      if (!q || !pinState.map) return;
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${encodeURIComponent(q)}`
+        );
+        const hit = (await res.json())?.[0];
+        if (!hit) {
+          showToast('Place not found. Try just the town and state.', 'error');
+          return;
+        }
+        pinState.map.setView([Number(hit.lat), Number(hit.lon)], 14);
+      } catch {
+        showToast('Search is not available right now. Zoom the map by hand.', 'error');
+      }
+    }
+
+    async function saveFarmPin() {
+      if (!requireDispatcher() || !pinState.latlng) return;
+      const { lat, lng } = pinState.latlng;
+      const addr = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      const farmName = pinState.farmName;
+      const key = normalizeFarmKey(farmName);
+      closeFarmPinModal();
+
+      await saveFarmLocation(farmName, addr, Number(lat.toFixed(6)), Number(lng.toFixed(6)));
+
+      if (pinState.fromEditForm) {
+        const field = document.getElementById('field-pickup-address');
+        if (field) field.value = addr;
+        showToast('Pin saved for this farm. Tap "Get Miles", then Save Load.', 'success');
+        return;
+      }
+
+      // Every unpaid load from this farm with no address gets the pin, plus real miles
+      const targets = appState.loads.filter(
+        l => normalizeFarmKey(l.pickupFarm) === key && !l.paidAt && (!String(l.pickupAddress || '').trim() || l.id === pinState.loadId)
+      );
+      let milesUpdated = 0;
+      for (const l of targets) {
+        l.pickupAddress = addr;
+        if (l.completed) continue;
+        const drop = resolveDropOff(l.destination, l.destinationAddress, l.rawClipping);
+        l.destination = drop.destination || l.destination;
+        l.destinationAddress = drop.destinationAddress;
+        const r = await getDrivingMiles(addr, l.destinationAddress || l.destination);
+        if (r.miles) {
+          l.miles = r.miles;
+          l.pay = calculateLoadPay(r.miles, l.pickupFarm, l.customPay);
+          milesUpdated += 1;
+        }
+      }
+      renderDispatcherDashboard();
+      if (targets.length && !(await saveLoads(targets))) return;
+      showToast(
+        `Pin saved for ${farmName}. Updated ${targets.length} load${targets.length === 1 ? '' : 's'}` +
+          (milesUpdated ? ` with real miles.` : '.') +
+          ' Future loads from this farm will use it automatically.',
+        'success'
+      );
+    }
+
     async function saveLoadFromModal() {
       if (!requireDispatcher()) return;
       const editId = val('edit-load-id');
@@ -4763,6 +5510,7 @@
         if (idx >= 0) appState.loads[idx] = loadObj;
         changed = [loadObj, ...partners];
       } else if (driverChoice === 'AUTO') {
+        await prepareTurnaroundTimes([loadObj]);
         autoBalanceIncomingBatch([loadObj]);
       } else {
         appState.loads.push(loadObj);
@@ -4774,6 +5522,14 @@
       // Only remember this pay for the farm if the dispatcher ticked the box
       if (customPay !== null && document.getElementById('field-remember-farm-rate').checked) {
         saveFarmRateMemory(farmName, customPay);
+      }
+      // A typed farm address (or pin) is remembered for this farm's future loads
+      if (loadObj.pickupAddress && farmName !== 'Pickup Farm') {
+        const saved = appState.farmLocations[normalizeFarmKey(farmName)];
+        if (!saved || saved.address !== loadObj.pickupAddress) {
+          const pin = loadObj.pickupAddress.match(PIN_RE);
+          saveFarmLocation(farmName, loadObj.pickupAddress, pin ? Number(pin[1]) : null, pin ? Number(pin[2]) : null);
+        }
       }
       if (await saveLoads(changed)) {
         const assignedTo = findDriver(loadObj.driverId)?.name;
@@ -5036,6 +5792,11 @@
     // Global bindings for HTML handlers
     // ---------------------------------------------------------------------------
     Object.assign(window, {
+      openFarmPinModal,
+      closeFarmPinModal,
+      toggleFarmPinLayer,
+      searchFarmPinMap,
+      saveFarmPin,
       fillModalMilesFromGoogle,
       signInSupabaseCompany,
       signUpSupabaseCompany,
