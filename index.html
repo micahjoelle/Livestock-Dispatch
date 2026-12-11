@@ -10,6 +10,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
   <script>
+    window.__passwordRecovery =
+      /type=recovery/.test(window.location.hash) || new URLSearchParams(window.location.search).get('reset') === '1';
+  </script>
+  <script>
     tailwind.config = {
       theme: {
         extend: {
@@ -157,15 +161,15 @@
       <span class="inline-block bg-amber-100 text-amber-900 font-extrabold text-xs uppercase tracking-wider px-3 py-1 rounded-full mb-2">
         Hog &amp; Livestock Transport Operations
       </span>
-      <h2 class="text-2xl sm:text-3xl font-black text-slate-900">Sign In to Dispatch or Driver Portal</h2>
-      <p class="text-sm text-slate-600 mt-1">
+      <h2 id="login-heading" class="text-2xl sm:text-3xl font-black text-slate-900">Sign In to Dispatch or Driver Portal</h2>
+      <p id="login-subheading" class="text-sm text-slate-600 mt-1">
         Dispatchers sign in to the company account, then enter the Dispatcher PIN. Drivers sign in with the account their invite link set up.
       </p>
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <div id="login-cards-grid" class="grid grid-cols-1 md:grid-cols-2 gap-6">
       <!-- Dispatcher Login Card -->
-      <div class="bg-white rounded-2xl shadow-md border border-slate-200 p-6 flex flex-col justify-between space-y-5">
+      <div id="login-card-dispatcher" class="bg-white rounded-2xl shadow-md border border-slate-200 p-6 flex flex-col justify-between space-y-5">
         <div class="space-y-3">
           <div class="w-11 h-11 rounded-xl bg-haul-navy text-haul-amber flex items-center justify-center font-black text-lg">
             HQ
@@ -186,6 +190,7 @@
               onkeydown="if(event.key==='Enter') loginAsDispatcher()"
               class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base font-bold tracking-widest focus:border-haul-navy focus:outline-none"
             />
+            <button type="button" onclick="openForgotPinModal()" class="mt-1 text-[11px] font-bold text-haul-navy hover:underline cursor-pointer">Forgot PIN?</button>
           </div>
         </div>
 
@@ -219,8 +224,10 @@
                   placeholder="Password"
                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold focus:border-haul-navy focus:outline-none"
                 />
+                <button type="button" onclick="sendPasswordReset('supabase-email-input')" class="justify-self-start text-[11px] font-bold text-haul-navy hover:underline cursor-pointer">Forgot password?</button>
               </div>
               </div>
+              <div id="company-create-fields" class="hidden space-y-2">
               <div class="grid grid-cols-1 gap-2">
                 <input
                   type="text"
@@ -229,14 +236,7 @@
                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold focus:border-haul-navy focus:outline-none"
                 />
               </div>
-              <div class="grid grid-cols-2 gap-2">
-                <input
-                  type="password"
-                  id="supabase-master-invite-input"
-                  autocomplete="off"
-                  placeholder="Master Invite Code (New)"
-                  class="w-full rounded-xl border border-amber-300 bg-amber-50/50 px-3 py-2 text-xs font-bold focus:border-haul-navy focus:outline-none"
-                />
+              <div class="grid grid-cols-1 gap-2">
                 <input
                   type="password"
                   id="supabase-new-company-pin-input"
@@ -245,7 +245,8 @@
                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold focus:border-haul-navy focus:outline-none"
                 />
               </div>
-              <div class="grid grid-cols-2 gap-2">
+              </div>
+              <div class="flex gap-2 [&>button]:flex-1">
                 <button
                   type="button"
                   onclick="signInSupabaseCompany()"
@@ -255,8 +256,9 @@
                 </button>
                 <button
                   type="button"
+                  id="create-company-btn"
                   onclick="signUpSupabaseCompany()"
-                  class="bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 font-extrabold text-xs py-2 px-3 rounded-xl transition cursor-pointer"
+                  class="hidden bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 font-extrabold text-xs py-2 px-3 rounded-xl transition cursor-pointer"
                 >
                   Create Company
                 </button>
@@ -277,7 +279,7 @@
       </div>
 
       <!-- Driver Phone Portal Login Card -->
-      <div class="bg-white rounded-2xl shadow-md border border-slate-200 p-6 flex flex-col justify-between space-y-5">
+      <div id="login-card-driver" class="bg-white rounded-2xl shadow-md border border-slate-200 p-6 flex flex-col justify-between space-y-5">
         <div class="space-y-3">
           <div class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-black text-lg">
             DRV
@@ -352,6 +354,7 @@
               Driver Sign Up
             </button>
           </div>
+          <button type="button" onclick="sendPasswordReset('driver-auth-email')" class="w-full text-center text-[11px] font-bold text-slate-600 hover:underline cursor-pointer">Forgot password?</button>
           <button
             type="button"
             id="toggle-driver-signup-fields-btn"
@@ -390,6 +393,17 @@
         <div id="original-pdf-pages-fallback" class="space-y-4"></div>
       </div>
     </section>
+
+    <!-- Jump-to-unassigned button (only shown when there are unassigned loads) -->
+    <button
+      type="button"
+      id="jump-to-overflow-btn"
+      onclick="jumpToOverflowLoads()"
+      class="hidden w-full items-center justify-between gap-3 bg-rose-700 hover:bg-rose-800 text-white font-extrabold text-sm px-5 py-3 rounded-2xl shadow-sm transition cursor-pointer no-print"
+    >
+      <span>&#9888; <span id="jump-to-overflow-label">0 Unassigned Loads</span></span>
+      <span class="text-xs font-black bg-white/20 px-2.5 py-1 rounded-lg">Jump down &darr;</span>
+    </button>
 
     <!-- Step 1: Dispatch Sheet / PDF / Email Extractor -->
     <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden no-print">
@@ -539,25 +553,6 @@
       <div id="driver-week-body" class="p-4"></div>
     </section>
 
-    <!-- Overflow / Unassigned Pool -->
-    <section id="overflow-pool-section" class="hidden bg-rose-50 border-2 border-rose-300 rounded-2xl overflow-hidden no-print">
-      <div class="bg-rose-800 text-white px-5 py-3 flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <span class="font-extrabold text-sm sm:text-base">Unassigned / Overflow Loads</span>
-          <span id="overflow-count-badge" class="bg-white text-rose-900 font-black text-xs px-2.5 py-0.5 rounded-full">0</span>
-        </div>
-        <button
-          type="button"
-          onclick="toggleOverflowSection()"
-          id="overflow-toggle-btn"
-          class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1 rounded-lg cursor-pointer"
-        >
-          Collapse
-        </button>
-      </div>
-      <div id="overflow-cards-grid" class="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
-    </section>
-
     <!-- Master Dispatch Schedule Board -->
     <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden no-print">
       <div class="bg-slate-800 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -577,6 +572,32 @@
           </button>
           <div id="day-filter-tabs" class="flex flex-wrap items-center gap-1.5"></div>
         </div>
+      </div>
+
+      <div class="px-5 pt-4">
+        <div class="relative">
+          <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">&#128269;</span>
+          <input
+            id="dispatch-search-input"
+            type="search"
+            inputmode="search"
+            autocomplete="off"
+            placeholder="Search move #, farm, driver, destination, date..."
+            oninput="setDispatchSearch(this.value)"
+            class="w-full rounded-xl border-2 border-slate-300 bg-white pl-9 pr-9 py-2.5 text-sm font-semibold text-slate-900 focus:border-haul-navy focus:outline-none"
+          />
+          <button
+            type="button"
+            id="dispatch-search-clear"
+            onclick="clearDispatchSearch()"
+            class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 font-black text-lg px-1.5 cursor-pointer"
+            aria-label="Clear search"
+          >&times;</button>
+        </div>
+        <label class="mt-2 inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer select-none">
+          <input id="dispatch-search-paid" type="checkbox" onchange="setDispatchSearchIncludePaid(this.checked)" class="h-4 w-4 accent-slate-700" />
+          Also search paid / history loads
+        </label>
       </div>
 
       <div id="master-board-grid" class="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
@@ -617,6 +638,25 @@
         </div>
       </div>
       <div id="completed-payroll-container" class="p-5 space-y-5"></div>
+    </section>
+
+    <!-- Overflow / Unassigned Pool -->
+    <section id="overflow-pool-section" class="hidden bg-rose-50 border-2 border-rose-300 rounded-2xl overflow-hidden no-print">
+      <div class="bg-rose-800 text-white px-5 py-3 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="font-extrabold text-sm sm:text-base">Unassigned / Overflow Loads</span>
+          <span id="overflow-count-badge" class="bg-white text-rose-900 font-black text-xs px-2.5 py-0.5 rounded-full">0</span>
+        </div>
+        <button
+          type="button"
+          onclick="toggleOverflowSection()"
+          id="overflow-toggle-btn"
+          class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1 rounded-lg cursor-pointer"
+        >
+          Collapse
+        </button>
+      </div>
+      <div id="overflow-cards-grid" class="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
     </section>
 
   </main>
@@ -832,17 +872,18 @@
           </div>
         </div>
 
-        <div>
-          <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Gemini API Key (For PDF Vision Extraction)</label>
-          <input type="password" id="setting-gemini-key" placeholder="AIzaSy..." class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs" />
-        </div>
-
-        <div>
-          <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Google Maps API Key (For Loaded Miles)</label>
-          <input type="password" id="setting-gmaps-key" placeholder="Using the built-in company key (paste a different key to replace it)" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs" />
-          <p class="text-[11px] text-slate-500 leading-snug mt-1">
-            Needs the Routes API turned on. Miles are measured from the farm address to the plant
-            (Clemens Hatfield, PA unless the load says Michigan).
+        <div class="bg-slate-100 p-3.5 rounded-xl border border-slate-300 space-y-2">
+          <label class="block text-xs font-extrabold uppercase text-slate-600">API Keys</label>
+          <div class="flex items-center justify-between gap-2 bg-slate-200/70 text-slate-500 rounded-lg px-3 py-2 font-mono text-xs select-none">
+            <span>&#128274; AI Scanner Key (Gemini)</span>
+            <span id="lock-status-gemini" class="font-sans font-extrabold">Locked</span>
+          </div>
+          <div class="flex items-center justify-between gap-2 bg-slate-200/70 text-slate-500 rounded-lg px-3 py-2 font-mono text-xs select-none">
+            <span>&#128274; Google Maps Key (Loaded Miles)</span>
+            <span id="lock-status-gmaps" class="font-sans font-extrabold">Locked</span>
+          </div>
+          <p class="text-[11px] text-slate-500 leading-snug">
+            These keys are built in and locked on the server. They work for your company, but nobody can see them.
           </p>
         </div>
 
@@ -867,10 +908,67 @@
             </div>
           </div>
         </div>
+
+        <div id="company-invite-box" class="hidden bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-200 space-y-2">
+          <label class="block text-xs font-extrabold uppercase text-emerald-900">Invite a New Trucking Company</label>
+          <p class="text-[11px] text-slate-600 leading-snug">
+            Copies a one-time link for another hauling company. They make their own login, set their own Dispatcher PIN,
+            and get their own separate dispatch board and drivers. They never see your loads or drivers.
+            The link works once and expires in 14 days. Only you (the app owner) see this button.
+          </p>
+          <button type="button" onclick="copyCompanyInviteLink()" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm py-2.5 rounded-xl cursor-pointer">
+            Copy New Company Invite Link
+          </button>
+          <div class="pt-2 border-t border-emerald-200 space-y-2">
+            <span class="block text-xs font-extrabold uppercase text-emerald-900">Replace a Locked Key</span>
+            <p class="text-[11px] text-slate-600 leading-snug">Only you can do this. Once saved, a key can't be viewed again, even by you, only replaced.</p>
+            <input type="password" id="admin-gemini-key" autocomplete="off" placeholder="New Gemini (AI) key" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs" />
+            <input type="password" id="admin-gmaps-key" autocomplete="off" placeholder="New Google Maps key" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs" />
+            <button type="button" onclick="saveLockedApiKeys()" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-extrabold text-xs py-2 rounded-xl cursor-pointer">&#128274; Save to Lock</button>
+          </div>
+          <div class="pt-2 border-t border-emerald-200 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold uppercase text-emerald-900">Companies on the App</span>
+              <button type="button" onclick="loadAdminCompanyList()" class="text-[11px] font-extrabold text-emerald-800 hover:underline cursor-pointer">Refresh</button>
+            </div>
+            <div id="admin-company-list" class="space-y-1.5 text-xs"></div>
+          </div>
+        </div>
       </div>
       <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2">
         <button type="button" onclick="closeSettingsModal()" class="px-4 py-2 rounded-xl border border-slate-300 font-bold text-sm cursor-pointer">Cancel</button>
         <button type="button" onclick="saveSettingsFromModal()" class="bg-haul-navy text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Set New Password (opened from a password reset email) -->
+  <div id="new-password-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4">
+        <h3 class="font-extrabold text-lg">Set a New Password</h3>
+      </div>
+      <div class="p-5 space-y-3">
+        <input type="password" id="new-password-1" autocomplete="new-password" placeholder="New password (at least 6 characters)" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold focus:border-haul-navy focus:outline-none" />
+        <input type="password" id="new-password-2" autocomplete="new-password" placeholder="Type it again" onkeydown="if(event.key==='Enter') saveNewPassword()" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold focus:border-haul-navy focus:outline-none" />
+        <button type="button" onclick="saveNewPassword()" class="w-full bg-haul-navy hover:bg-haul-navyLight text-white font-extrabold py-3 rounded-xl cursor-pointer">Save New Password</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Forgot Dispatcher PIN (owner only) -->
+  <div id="forgot-pin-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between">
+        <h3 class="font-extrabold text-lg">Reset Dispatcher PIN</h3>
+        <button type="button" onclick="closeForgotPinModal()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <div class="p-5 space-y-3">
+        <p class="text-xs text-slate-600 leading-snug">Only the company owner can reset the PIN. Enter your account password to prove it's you, then pick a new PIN.</p>
+        <input type="password" id="forgot-pin-password" autocomplete="current-password" placeholder="Your account password" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold focus:border-haul-navy focus:outline-none" />
+        <input type="password" id="forgot-pin-new-1" autocomplete="off" placeholder="New PIN (at least 4)" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-bold tracking-widest focus:border-haul-navy focus:outline-none" />
+        <input type="password" id="forgot-pin-new-2" autocomplete="off" placeholder="New PIN again" onkeydown="if(event.key==='Enter') saveForgotPin()" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-bold tracking-widest focus:border-haul-navy focus:outline-none" />
+        <button type="button" onclick="saveForgotPin()" class="w-full bg-haul-navy hover:bg-haul-navyLight text-white font-extrabold py-3 rounded-xl cursor-pointer">Save New PIN</button>
       </div>
     </div>
   </div>
@@ -1227,7 +1325,9 @@
       selectedDriverFilterId: 'ALL',
       selectedDayFilter: 'ALL',
       isOverflowCollapsed: false,
-      pendingDeleteAction: null
+      pendingDeleteAction: null,
+      searchQuery: '',
+      searchIncludePaid: false
     };
 
     let realtimeChannel = null;
@@ -2403,17 +2503,25 @@
       return '';
     }
 
-    async function fetchGeminiWithRetry(url, apiKey, payload, maxRetries = 3) {
+    // Google calls go through the Supabase "google-proxy" function, which holds the
+    // locked API keys. The keys are never in this page.
+    const { supabase: sbProxyClient, SUPABASE_URL: SB_PROXY_URL, SUPABASE_PUBLISHABLE_KEY: SB_PROXY_KEY } = window.__modStore;
+    async function callGoogleProxy(body) {
+      const { data } = await sbProxyClient.auth.getSession();
+      const token = data?.session?.access_token || '';
+      return fetch(`${SB_PROXY_URL}/functions/v1/google-proxy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, apikey: SB_PROXY_KEY },
+        body: JSON.stringify(body)
+      });
+    }
+
+    async function fetchGeminiWithRetry(model, payload, maxRetries = 3) {
       let delay = 2500;
       for (let i = 0; i <= maxRetries; i++) {
         let res;
         try {
-          res = await fetch(url, {
-            method: 'POST',
-            // Key goes in a header, not the URL, so it doesn't end up in logs
-            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-            body: JSON.stringify(payload)
-          });
+          res = await callGoogleProxy({ action: 'gemini', model, payload });
         } catch (networkErr) {
           if (i === maxRetries) throw networkErr;
           await sleep(delay);
@@ -2431,13 +2539,12 @@
       }
     }
 
-    async function callGeminiWithModelFallback(apiKey, payload) {
+    async function callGeminiWithModelFallback(_unused, payload) {
       const models = ['gemini-3-flash-preview', 'gemini-2.5-flash'];
       let lastErrorText = '';
       for (const model of models) {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
         try {
-          const res = await fetchGeminiWithRetry(endpoint, apiKey, payload, 3);
+          const res = await fetchGeminiWithRetry(model, payload, 3);
           if (res && res.ok) return { ok: true, json: await res.json(), model };
           if (res) {
             lastErrorText = `HTTP ${res.status}: ${(await res.text().catch(() => res.statusText)).slice(0, 200)}`;
@@ -2556,10 +2663,9 @@
       { match: /\bleid(?:y|ie|ey)'?s?\b/i, name: "Leidy's LLC", address: '266 W Cherry Ln, Souderton, PA' }
     ];
 
-    // Company Google Maps key (Routes API only, locked to livestock-dispatch.netlify.app),
-    // so miles work on every computer. A key typed into "Pay & AI" replaces it.
-    const DEFAULT_GMAPS_KEY = 'AIzaSyC9YSkw_-CsnCZMk4F1YVq5OPAqTE8x9zY';
-    const gmapsKey = () => (localStorage.getItem('livestock_gmaps_key') || '').trim() || DEFAULT_GMAPS_KEY;
+    // The Google Maps key is locked in Supabase and used through the proxy, so miles
+    // work for every company without the key ever being in this page.
+    const gmapsKey = () => 'locked';
 
     // Clemens in Hatfield, PA unless the load says it's going to the Michigan plant.
     // Any other plant keeps whatever name and address the sheet gave it.
@@ -2601,19 +2707,14 @@
 
       let res;
       try {
-        res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Goog-Api-Key': apiKey,
-            'X-Goog-FieldMask': 'routes.distanceMeters,routes.duration'
-          },
-          body: JSON.stringify({
+        res = await callGoogleProxy({
+          action: 'routes',
+          request: {
             origin: waypoint(from),
             destination: waypoint(to),
             travelMode: 'DRIVE',
             units: 'IMPERIAL'
-          })
+          }
         });
       } catch (err) {
         return { error: `Could not reach Google Maps (${err?.message || err}).` };
@@ -3212,7 +3313,7 @@
       if (spinner) spinner.classList.remove('hidden');
       if (btnText) btnText.textContent = 'Scanning Every Load...';
 
-      const apiKey = (localStorage.getItem('livestock_gemini_key') || '').trim();
+      const apiKey = 'locked'; // the AI key is locked in Supabase and used through the proxy
       const today = todayLocalIso();
 
       const systemPrompt = `You are an exhaustive, zero-omission livestock hauling dispatch parser.
@@ -3636,6 +3737,17 @@
       if (!section || !grid) return;
 
       const overflowLoads = activeLoads().filter(l => !l.driverId || l.driverId === OVERFLOW);
+
+      const jumpBtn = document.getElementById('jump-to-overflow-btn');
+      const jumpLabel = document.getElementById('jump-to-overflow-label');
+      if (jumpBtn) {
+        jumpBtn.classList.toggle('hidden', overflowLoads.length === 0);
+        jumpBtn.classList.toggle('flex', overflowLoads.length > 0);
+      }
+      if (jumpLabel) {
+        jumpLabel.textContent = `${overflowLoads.length} Unassigned Load${overflowLoads.length === 1 ? '' : 's'}`;
+      }
+
       if (overflowLoads.length === 0) {
         section.classList.add('hidden');
         return;
@@ -3683,17 +3795,38 @@
         uiState.selectedDriverFilterId = 'ALL';
       }
 
-      let filtered = activeLoads();
-      if (uiState.selectedDriverFilterId !== 'ALL') {
-        filtered = filtered.filter(l => l.driverId === uiState.selectedDriverFilterId);
-      }
-      if (uiState.selectedDayFilter !== 'ALL') {
-        filtered = filtered.filter(l => l.date === uiState.selectedDayFilter);
+      const searchTerms = String(uiState.searchQuery || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
+      const isSearching = searchTerms.length > 0;
+
+      let filtered;
+      if (isSearching) {
+        // A search looks across every driver and day, so a load is never hidden by the tabs.
+        const pool = uiState.searchIncludePaid ? appState.loads.slice() : activeLoads();
+        filtered = pool.filter(l => {
+          const hay = loadSearchText(l);
+          return searchTerms.every(t => hay.includes(t));
+        });
+      } else {
+        filtered = activeLoads();
+        if (uiState.selectedDriverFilterId !== 'ALL') {
+          filtered = filtered.filter(l => l.driverId === uiState.selectedDriverFilterId);
+        }
+        if (uiState.selectedDayFilter !== 'ALL') {
+          filtered = filtered.filter(l => l.date === uiState.selectedDayFilter);
+        }
       }
 
       filtered.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
 
-      if (subEl) {
+      const clearBtn = document.getElementById('dispatch-search-clear');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !isSearching);
+      emptyEl.textContent = isSearching
+        ? `No loads match "${uiState.searchQuery.trim()}".${uiState.searchIncludePaid ? '' : ' Tick "Also search paid / history loads" to look further back.'}`
+        : 'No loads match the selected filter. Upload a dispatch sheet or click "+ Manual Load" above.';
+
+      if (subEl && isSearching) {
+        subEl.textContent = `Search: "${uiState.searchQuery.trim()}" • all drivers & days${uiState.searchIncludePaid ? ' incl. paid' : ''} (${filtered.length} match${filtered.length === 1 ? '' : 'es'})`;
+      } else if (subEl) {
         const drvName =
           uiState.selectedDriverFilterId === 'ALL'
             ? 'All Drivers'
@@ -3710,6 +3843,60 @@
       emptyEl.classList.add('hidden');
       filtered.forEach(load => grid.appendChild(buildLoadCardElement(load)));
     }
+
+    // Everything a dispatcher might type to find a load, lowercased into one string.
+    function loadSearchText(l) {
+      const isUnassigned = !l.driverId || l.driverId === OVERFLOW;
+      const driverName = isUnassigned ? 'unassigned overflow' : appState.drivers.find(d => d.id === l.driverId)?.name || '';
+      const status = l.paidAt ? 'paid' : l.completed ? 'completed' : l.published ? 'live' : 'draft';
+      let longDate = '';
+      if (l.date) {
+        const d = new Date(`${l.date}T12:00:00`);
+        if (!isNaN(d)) {
+          longDate = d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) + ' ' +
+            `${d.getMonth() + 1}/${d.getDate()}`;
+        }
+      }
+      return [
+        l.moveNumber,
+        String(l.moveNumber || '').replace(/\D/g, ''),
+        l.splitTag ? `split ${l.splitTag}` : '',
+        l.pickupFarm,
+        l.pickupAddress,
+        l.destination,
+        l.destinationAddress,
+        l.farmerPhone,
+        l.livestock,
+        driverName,
+        status,
+        l.date,
+        formatDisplayDate(l.date),
+        longDate,
+        l.rawClipping
+      ]
+        .filter(Boolean)
+        .join(' | ')
+        .toLowerCase();
+    }
+
+    export function setDispatchSearch(value) {
+      uiState.searchQuery = String(value || '');
+      renderMasterDispatchBoard();
+    }
+
+    export function clearDispatchSearch() {
+      uiState.searchQuery = '';
+      const input = document.getElementById('dispatch-search-input');
+      if (input) input.value = '';
+      renderMasterDispatchBoard();
+    }
+
+    export function setDispatchSearchIncludePaid(checked) {
+      uiState.searchIncludePaid = Boolean(checked);
+      renderMasterDispatchBoard();
+    }
+
+    Object.assign(window, { setDispatchSearch, clearDispatchSearch, setDispatchSearchIncludePaid });
 
     function buildLoadCardElement(load) {
       const card = document.createElement('div');
@@ -3758,7 +3945,9 @@
             </div>
             <div class="flex items-center gap-1">
               ${
-                load.completed
+                load.paidAt
+                  ? '<span class="bg-slate-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Paid</span>'
+                  : load.completed
                   ? '<span class="bg-emerald-700 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Completed</span>'
                   : load.published
                   ? '<span class="bg-blue-100 text-blue-900 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Live</span>'
@@ -4149,6 +4338,17 @@
       renderDispatcherDashboard();
     }
 
+    export function jumpToOverflowLoads() {
+      if (uiState.isOverflowCollapsed) {
+        uiState.isOverflowCollapsed = false;
+        renderOverflowPool();
+      }
+      const section = document.getElementById('overflow-pool-section');
+      if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    Object.assign(window, { jumpToOverflowLoads });
+
     export function toggleOverflowSection() {
       uiState.isOverflowCollapsed = !uiState.isOverflowCollapsed;
       renderOverflowPool();
@@ -4493,6 +4693,30 @@
       if (btn) btn.textContent = shouldShow ? 'Hide Driver Full Name field' : 'New driver? Show Driver Full Name field to register';
     }
 
+    // Shows only one login card: the driver card for driver invites, the dispatcher card for dispatcher invites.
+    function showOnlyLoginCard(which) {
+      const grid = document.getElementById('login-cards-grid');
+      const dispCard = document.getElementById('login-card-dispatcher');
+      const drvCard = document.getElementById('login-card-driver');
+      if (dispCard) dispCard.classList.toggle('hidden', which === 'driver');
+      if (drvCard) drvCard.classList.toggle('hidden', which === 'company');
+      if (grid) {
+        grid.classList.remove('md:grid-cols-2');
+        grid.classList.add('max-w-md', 'mx-auto', 'w-full');
+      }
+      const h = document.getElementById('login-heading');
+      const sub = document.getElementById('login-subheading');
+      if (which === 'driver') {
+        if (h) h.textContent = 'Driver Portal Sign Up';
+        if (sub) sub.textContent = 'Make your driver login below. Your invite code is already filled in.';
+      } else {
+        if (h) h.textContent = 'Set Up Your Trucking Company';
+        if (sub) sub.textContent = 'Enter your email, a password, your company name and a Dispatcher PIN, then tap Create My Company. You can invite your own drivers once you are in.';
+      }
+    }
+
+    let companyInviteToken = '';
+
     function readUrlParams() {
       const params = new URLSearchParams(window.location.search);
       const invite = params.get('invite');
@@ -4500,6 +4724,18 @@
         const inviteInput = document.getElementById('driver-auth-invite');
         if (inviteInput) inviteInput.value = invite;
         toggleDriverSignUpFields(true);
+        showOnlyLoginCard('driver');
+      }
+      const cInvite = params.get('company_invite');
+      if (cInvite && !invite) {
+        companyInviteToken = cInvite.trim();
+        showOnlyLoginCard('company');
+        document.getElementById('company-create-fields')?.classList.remove('hidden');
+        const createBtn = document.getElementById('create-company-btn');
+        if (createBtn) {
+          createBtn.textContent = 'Create My Company';
+          createBtn.classList.remove('hidden');
+        }
       }
       const emailParam = params.get('email');
       if (emailParam) {
@@ -4658,7 +4894,11 @@
         statusEl.className = 'text-[11px] font-bold text-amber-700';
         formEl.classList.remove('hidden');
         if (credFields) credFields.classList.add('hidden');
-        showBar(`${user.email}: fill in the company details below and tap Create Company`);
+        showBar(
+          companyInviteToken
+            ? `${user.email}: fill in your company name and PIN below and tap Create My Company`
+            : `${user.email}: not part of a company. Open your company invite link to set one up.`
+        );
       } else {
         statusEl.textContent = 'Not signed in';
         statusEl.className = 'text-[11px] font-bold text-slate-400';
@@ -4691,8 +4931,10 @@
       }
       await updateSupabaseAuthUI();
 
-      if (!membership) {
-        showToast('Signed in, but this account has no company yet. Fill in Company Name, Invite Code and PIN, then tap Create Company.', 'info');
+      if (!membership && companyInviteToken) {
+        showToast('Signed in. Now fill in your Company Name and a Dispatcher PIN, then tap Create My Company.', 'info');
+      } else if (!membership) {
+        showToast('Signed in, but this account is not part of a company. New companies need an invite link from the app owner.', 'info');
       } else if (!isStaff()) {
         showToast('This is a driver account. Use Driver Sign In on the right.', 'error');
       } else {
@@ -4704,16 +4946,14 @@
       const email = val('supabase-email-input').trim();
       const password = val('supabase-password-input');
       const companyName = val('supabase-company-name-input').trim();
-      const inviteCode = val('supabase-master-invite-input').trim();
       const companyPin = val('supabase-new-company-pin-input').trim();
 
       if (!companyName) {
         showToast('Enter your company name.', 'error');
         return;
       }
-      if (!inviteCode) {
-        showToast('A Master Invite Code is required to register a new trucking company.', 'error');
-        document.getElementById('supabase-master-invite-input')?.focus();
+      if (!companyInviteToken) {
+        showToast('New companies can only be set up from an invite link. Ask the app owner for one.', 'error');
         return;
       }
       if (companyPin.length < 4) {
@@ -4745,9 +4985,9 @@
       }
 
       // The invite code is checked on the server; it is no longer in this page.
-      const { error: rpcError } = await supabase.rpc('create_company', {
+      const { error: rpcError } = await supabase.rpc('create_company_from_invite', {
         p_name: companyName,
-        p_invite_code: inviteCode,
+        p_token: companyInviteToken,
         p_pin: companyPin
       });
       if (rpcError) {
@@ -4760,12 +5000,125 @@
       } catch (err) {
         showToast(friendlyError(err, 'Company created, but it could not be loaded. Refresh the page.'), 'error');
       }
-      ['supabase-password-input', 'supabase-master-invite-input', 'supabase-new-company-pin-input'].forEach(id => {
+      ['supabase-password-input', 'supabase-new-company-pin-input'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';
       });
       await updateSupabaseAuthUI();
       showToast(`${companyName} created! Enter your new Dispatcher PIN to open the board.`, 'success');
+    }
+
+    // ---------------------------------------------------------------------------
+    // Forgot password / forgot PIN
+    // ---------------------------------------------------------------------------
+    async function sendPasswordReset(emailInputId) {
+      const email = val(emailInputId).trim();
+      if (!email) {
+        showToast('Type your email in the email box first, then tap Forgot password.', 'error');
+        document.getElementById(emailInputId)?.focus();
+        return;
+      }
+      const redirectTo = `${window.location.origin}${window.location.pathname}?reset=1`;
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+      if (error) {
+        showToast(friendlyError(error, 'Could not send the reset email.'), 'error');
+        return;
+      }
+      showToast(`If ${email} has an account, a reset link is on its way. Check your email (and spam folder).`, 'success');
+    }
+
+    function openNewPasswordModal() {
+      ['new-password-1', 'new-password-2'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      document.getElementById('new-password-modal')?.classList.remove('hidden');
+      document.getElementById('new-password-1')?.focus();
+    }
+
+    async function saveNewPassword() {
+      const p1 = val('new-password-1');
+      const p2 = val('new-password-2');
+      if (p1.length < 6) {
+        showToast('Use at least 6 characters.', 'error');
+        return;
+      }
+      if (p1 !== p2) {
+        showToast('The two passwords do not match.', 'error');
+        return;
+      }
+      const { data } = await supabase.auth.getSession();
+      if (!data?.session) {
+        showToast('This reset link has expired. Tap Forgot password again to get a new one.', 'error');
+        return;
+      }
+      const { error } = await supabase.auth.updateUser({ password: p1 });
+      if (error) {
+        showToast(friendlyError(error, 'Could not save the new password.'), 'error');
+        return;
+      }
+      document.getElementById('new-password-modal')?.classList.add('hidden');
+      window.__passwordRecovery = false;
+      // Drop ?reset=1 so a refresh does not reopen this box
+      const url = new URL(window.location.href);
+      url.searchParams.delete('reset');
+      url.hash = '';
+      window.history.replaceState({}, '', url.toString());
+      showToast('Password saved. You are signed in.', 'success');
+      await updateSupabaseAuthUI();
+    }
+
+    function openForgotPinModal() {
+      ['forgot-pin-password', 'forgot-pin-new-1', 'forgot-pin-new-2'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      document.getElementById('forgot-pin-modal')?.classList.remove('hidden');
+    }
+
+    function closeForgotPinModal() {
+      document.getElementById('forgot-pin-modal')?.classList.add('hidden');
+    }
+
+    async function saveForgotPin() {
+      const user = await getCurrentUser();
+      if (!user || !appState.companyId) {
+        showToast('Sign in to your company account first (email and password), then tap Forgot PIN.', 'error');
+        return;
+      }
+      if (appState.memberRole !== 'owner') {
+        showToast('Only the company owner can reset the PIN. Ask your owner for it.', 'error');
+        return;
+      }
+      const password = val('forgot-pin-password');
+      const pin1 = val('forgot-pin-new-1').trim();
+      const pin2 = val('forgot-pin-new-2').trim();
+      if (!password) {
+        showToast('Enter your account password.', 'error');
+        return;
+      }
+      if (pin1.length < 4) {
+        showToast('The new PIN must be at least 4 characters.', 'error');
+        return;
+      }
+      if (pin1 !== pin2) {
+        showToast('The two PINs do not match.', 'error');
+        return;
+      }
+      // Re-check the password before changing the PIN
+      const { error: pwError } = await supabase.auth.signInWithPassword({ email: user.email, password });
+      if (pwError) {
+        showToast('That password is not right. If you forgot it, use Forgot password first.', 'error');
+        return;
+      }
+      const { error } = await supabase.rpc('set_dispatcher_pin', { p_company: appState.companyId, p_pin: pin1 });
+      if (error) {
+        showToast(friendlyError(error, 'Could not save the new PIN.'), 'error');
+        return;
+      }
+      closeForgotPinModal();
+      showToast('New Dispatcher PIN saved. Enter it to open the board.', 'success');
+      document.getElementById('dispatcher-pin-input')?.focus();
     }
 
     async function signOutSupabaseCompany() {
@@ -5683,6 +6036,95 @@
       }
     }
 
+    // Shows whether each locked key is set up (never the key itself).
+    async function refreshLockedKeyStatus() {
+      const { data } = await supabase.rpc('platform_key_status');
+      const row = Array.isArray(data) ? data[0] : data;
+      const setText = (id, ok) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = ok ? 'Locked' : 'Not set up';
+        el.className = `font-sans font-extrabold ${ok ? 'text-slate-500' : 'text-red-600'}`;
+      };
+      setText('lock-status-gemini', row?.gemini_set === true);
+      setText('lock-status-gmaps', row?.gmaps_set === true);
+    }
+
+    // App owner only: replaces a locked key. The server refuses anyone else.
+    async function saveLockedApiKeys() {
+      const pairs = [
+        ['gemini_key', 'admin-gemini-key', 'AI'],
+        ['gmaps_key', 'admin-gmaps-key', 'Google Maps']
+      ].filter(([, id]) => val(id).trim());
+      if (!pairs.length) {
+        showToast('Paste a key to save first.', 'error');
+        return;
+      }
+      for (const [name, id, label] of pairs) {
+        const { error } = await supabase.rpc('admin_set_platform_key', { p_name: name, p_value: val(id).trim() });
+        if (error) {
+          showToast(`${label} key not saved: ${friendlyError(error, 'unknown error')}`, 'error');
+          return;
+        }
+        document.getElementById(id).value = '';
+        if (name === 'gemini_key') localStorage.removeItem('livestock_gemini_key');
+      }
+      localStorage.removeItem('livestock_gmaps_key');
+      await refreshLockedKeyStatus();
+      showToast('Saved and locked. Every company now uses it, and nobody can see it.', 'success');
+    }
+
+    // App-owner only: every company using the app. The server refuses anyone else.
+    async function loadAdminCompanyList() {
+      const box = document.getElementById('admin-company-list');
+      if (!box) return;
+      box.innerHTML = '<p class="text-slate-500 font-semibold">Loading...</p>';
+      const { data, error } = await supabase.rpc('admin_list_companies');
+      if (error) {
+        box.innerHTML = '';
+        return;
+      }
+      if (!data || data.length === 0) {
+        box.innerHTML = '<p class="text-slate-500 font-semibold">No companies yet.</p>';
+        return;
+      }
+      const fmt = iso => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+      box.innerHTML = data
+        .map(c => {
+          const isMine = c.company_id === appState.companyId;
+          const how = c.joined_by_invite ? `Invite link (sent ${escapeHtml(fmt(c.invite_sent_at))})` : isMine ? 'Your company' : 'Master code';
+          return `
+            <div class="bg-white rounded-lg border ${isMine ? 'border-emerald-400' : 'border-slate-200'} px-2.5 py-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-extrabold text-slate-900 truncate">${escapeHtml(c.company_name || 'Unnamed')}${isMine ? ' (you)' : ''}</span>
+                <span class="text-[10px] font-bold text-slate-500 shrink-0">Joined ${escapeHtml(fmt(c.created_at))}</span>
+              </div>
+              <div class="text-[11px] text-slate-600 truncate">${escapeHtml(c.owner_email || 'no owner email')}</div>
+              <div class="text-[11px] font-semibold text-slate-500">
+                ${Number(c.driver_count) || 0} driver${Number(c.driver_count) === 1 ? '' : 's'} &bull; ${Number(c.load_count) || 0} load${Number(c.load_count) === 1 ? '' : 's'} &bull; ${how}
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    // One-time link for another trucking company to set up its own separate account.
+    async function copyCompanyInviteLink() {
+      const { data: token, error } = await supabase.rpc('create_company_invite');
+      if (error || !token) {
+        showToast(friendlyError(error, 'Could not create a company invite.'), 'error');
+        return;
+      }
+      const params = new URLSearchParams({ company_invite: token });
+      const link = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
+      const msg = `Here's your invite to set up your trucking company on the Livestock Hauling Dispatch app: ${link} (this link works once and expires in 14 days). You'll make your own login and Dispatcher PIN, then you can invite your own drivers.`;
+      if (await copyText(msg)) {
+        showToast('New company invite link copied. It works once and expires in 14 days.', 'success');
+      } else {
+        window.prompt('Copy this invite message and send it to the new company:', msg);
+      }
+    }
+
     // Creates a one-time invite on the server. The link no longer exposes the company ID.
     async function copyDriverInviteLink(driverId) {
       const drv = findDriver(driverId);
@@ -5717,9 +6159,27 @@
       document.getElementById('rate-flat-short').value = appState.rates.flatShort;
       document.getElementById('rate-flat-medium').value = appState.rates.flatMedium;
       document.getElementById('rate-flat-long').value = appState.rates.flatLong;
-      document.getElementById('setting-gemini-key').value = localStorage.getItem('livestock_gemini_key') || '';
-      document.getElementById('setting-gmaps-key').value = localStorage.getItem('livestock_gmaps_key') || '';
+      refreshLockedKeyStatus();
       document.getElementById('setting-company-id').value = appState.companyId || '';
+      const companyInviteBox = document.getElementById('company-invite-box');
+      if (companyInviteBox) {
+        companyInviteBox.classList.add('hidden');
+        supabase.rpc('can_invite_companies').then(({ data }) => {
+          const isAppOwner = data === true;
+          companyInviteBox.classList.toggle('hidden', !isAppOwner);
+          if (isAppOwner) {
+            loadAdminCompanyList();
+            ['admin-gemini-key', 'admin-gmaps-key'].forEach(id => {
+              const el = document.getElementById(id);
+              if (el) el.value = '';
+            });
+            // A Gemini key saved on this device from before can be moved into the lock with one tap
+            const oldGemini = (localStorage.getItem('livestock_gemini_key') || '').trim();
+            const geminiInput = document.getElementById('admin-gemini-key');
+            if (oldGemini && geminiInput) geminiInput.value = oldGemini;
+          }
+        });
+      }
       document.getElementById('setting-company-name').value = appState.companyName || '';
       document.getElementById('settings-modal').classList.remove('hidden');
     }
@@ -5757,8 +6217,6 @@
       if (newName) appState.companyName = newName;
       updateCompanyBadgeUI();
 
-      localStorage.setItem('livestock_gemini_key', val('setting-gemini-key').trim());
-      localStorage.setItem('livestock_gmaps_key', val('setting-gmaps-key').trim());
 
       if (newPin) {
         const { error } = await supabase.rpc('set_dispatcher_pin', { p_company: appState.companyId, p_pin: newPin });
@@ -5839,6 +6297,14 @@
       toggleDriverNightRule,
       updateDriverCutoff,
       copyDriverInviteLink,
+      copyCompanyInviteLink,
+      sendPasswordReset,
+      saveNewPassword,
+      openForgotPinModal,
+      closeForgotPinModal,
+      saveForgotPin,
+      loadAdminCompanyList,
+      saveLockedApiKeys,
       openSettingsModal,
       closeSettingsModal,
       saveSettingsFromModal
@@ -5851,6 +6317,10 @@
 
     // Boot
     readUrlParams();
+    supabase.auth.onAuthStateChange(event => {
+      if (event === 'PASSWORD_RECOVERY') openNewPasswordModal();
+    });
+    if (window.__passwordRecovery) openNewPasswordModal();
     window.__appReady = true;
     document.getElementById('app-loading-overlay')?.remove();
 
