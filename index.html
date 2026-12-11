@@ -314,7 +314,7 @@
           </div>
           <div>
             <label for="driver-auth-invite" class="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
-              Invite Code <span class="text-[10px] font-semibold text-slate-400 normal-case">(filled in by your invite link; needed for Sign Up)</span>
+              Invite Code <span id="driver-invite-hint" class="text-[10px] font-semibold text-slate-400 normal-case">(filled in by your invite link; needed for Sign Up)</span>
             </label>
             <input
               type="text"
@@ -501,6 +501,21 @@
     </section>
 
     <!-- Draft Review Banner & Push to Drivers Bar -->
+    <section id="batch-review-banner" class="hidden bg-orange-50 border-2 border-orange-500 rounded-2xl p-4 space-y-2 shadow-sm no-print">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="bg-orange-600 text-white font-black text-xs px-2.5 py-0.5 rounded-full uppercase">Manual Review</span>
+            <h3 id="batch-review-heading" class="font-extrabold text-orange-950 text-sm sm:text-base">Loads need review</h3>
+          </div>
+          <p id="batch-review-detail" class="text-xs text-orange-900 mt-0.5"></p>
+        </div>
+        <button type="button" id="batch-review-dismiss" onclick="dismissBatchReview()" class="hidden bg-white hover:bg-orange-100 border border-orange-400 text-orange-900 font-extrabold text-sm px-5 py-3 rounded-xl shrink-0 cursor-pointer">Dismiss</button>
+        <button type="button" id="batch-review-show" onclick="showReviewLoads()" class="bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-sm px-5 py-3 rounded-xl shadow-sm transition shrink-0 cursor-pointer">Show Them</button>
+      </div>
+      <ul id="batch-review-missing" class="hidden text-xs text-orange-950 font-semibold list-disc pl-5"></ul>
+    </section>
+
     <section id="draft-publish-banner" class="hidden bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm no-print">
       <div>
         <div class="flex items-center gap-2">
@@ -1379,6 +1394,7 @@
       session: { role: null, driverId: null },
       selectedDriverFilterId: 'ALL',
       selectedDayFilter: 'ALL',
+      lastBatchCheck: null, // result of the last upload's count check
       isOverflowCollapsed: false,
       pendingDeleteAction: null,
       searchQuery: '',
@@ -1566,7 +1582,11 @@
         published: Boolean(load.published),
         completed: Boolean(load.completed),
         completed_at: load.completedAt || null,
-        paid_at: load.paidAt || null
+        paid_at: load.paidAt || null,
+        // true when a dispatcher picked this driver by hand; Re-Balance leaves it alone
+        driver_pinned: Boolean(load.driverPinned) && Boolean(load.driverId) && load.driverId !== OVERFLOW,
+        needs_review: Boolean(load.needsReview),
+        review_note: load.needsReview ? load.reviewNote || null : null
       };
     }
 
@@ -1593,7 +1613,10 @@
         published: Boolean(row.published),
         completed: Boolean(row.completed),
         completedAt: row.completed_at || null,
-        paidAt: row.paid_at || null
+        paidAt: row.paid_at || null,
+        driverPinned: Boolean(row.driver_pinned),
+        needsReview: Boolean(row.needs_review),
+        reviewNote: row.review_note || ''
       };
     }
 
@@ -1829,6 +1852,19 @@
       });
     }
 
+    // Reads back which of these load ids really are in the database (used to check an upload).
+    export async function confirmLoadsSaved(ids) {
+      const found = new Set();
+      const companyId = appState.companyId;
+      if (!companyId) return { found, error: { message: 'Not signed in.' } };
+      for (const part of chunk((ids || []).filter(Boolean), 100)) {
+        const { data, error } = await supabase.from('loads').select('id').eq('company_id', companyId).in('id', part);
+        if (error) return { found, error };
+        (data || []).forEach(r => found.add(r.id));
+      }
+      return { found, error: null };
+    }
+
     export function deleteLoadsByIds(ids) {
       const list = (ids || []).filter(Boolean);
       if (list.length === 0) return Promise.resolve(true);
@@ -2013,6 +2049,7 @@
       calculateLoadPay,
       fetchTenantDataFromSupabase,
       fetchLoadHistory,
+      confirmLoadsSaved,
       saveFarmNote,
       deleteFarmNote,
       saveLoads,
@@ -2826,9 +2863,11 @@
 
     // Clemens in Hatfield, PA unless the load says it's going to the Michigan plant.
     // Any other plant keeps whatever name and address the sheet gave it.
-    export function resolveDropOff(destination, destinationAddress, notes = '') {
+    export function resolveDropOff(destination, destinationAddress, notes = '', moveNumber = null) {
       const dest = String(destination || '').trim();
       const addr = String(destinationAddress || '').trim();
+      // No drop-off and no Move #: probably not a Clemens load, so leave it blank
+      if (!dest && !addr && moveNumber !== null && !normalizeMoveKey(moveNumber)) return { destination: '', destinationAddress: '' };
       const plantText = `${dest} ${addr}`;
       const toMichigan =
         /\b(?:michigan|coldwater)\b/i.test(`${plantText} ${notes || ''}`) || /\bMI\b/.test(plantText);
@@ -3014,7 +3053,7 @@
       const before = new Map(targets.map(l => [l.id, `${l.miles}|${l.pickupAddress}|${l.destinationAddress}`]));
       // Fill in the plant address (Clemens, Leidy's...) before measuring
       targets.forEach(l => {
-        const drop = resolveDropOff(l.destination, l.destinationAddress, l.rawClipping);
+        const drop = resolveDropOff(l.destination, l.destinationAddress, l.rawClipping, l.moveNumber || '');
         l.destination = drop.destination || l.destination;
         l.destinationAddress = drop.destinationAddress;
       });
@@ -3485,7 +3524,9 @@
        - If a value is not printed on the sheet, return "" (or 0 for miles). Never guess.
        - Copy the complete, untruncated dispatch text block for each load into rawClipping.
     4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").
-    5. Culls: If a load has culls (cull sows/hogs riding with the load), ALWAYS include them in the livestock field with the count, e.g. "160 Market Hogs + 8 Culls", and keep the cull line in rawClipping. Never drop culls.`;
+    5. Text messages & screenshots: The input may be a casual text message or a phone screenshot instead of a dispatch sheet (e.g. "Load at Jon Stauffer at 5, load 170 for leidys at 9"). Each "load at <farm> at <time>" is one load: pickupFarm is the farm, pickupTime is the time. Times are a.m. unless the message says pm/afternoon/evening. A bare number of animals ("170", "load 170") is the head count; put it in livestock (e.g. "170 Market Hogs"). "for <plant>" or "to <plant>" is the destination (e.g. "leidys" means "Leidy's LLC"). "at 9" after the destination is the dropoffTime. Words like "tomorrow" or a weekday mean that date relative to today (${today}). Ignore phone UI text (names, timestamps of the messages, "Delivered", keyboard, battery, etc.).
+    6. Destination rule: If a load has a Move Number (a long number), it ALWAYS goes to Clemens Food Group in Hatfield, PA (unless it explicitly says Michigan/Coldwater). If a load has NO Move Number, it is probably going somewhere else: use only the destination written in the message, and leave destination "" if none is written. Never guess Clemens for a load without a Move Number.
+    7. Culls: If a load has culls (cull sows/hogs riding with the load), ALWAYS include them in the livestock field with the count, e.g. "160 Market Hogs + 8 Culls", and keep the cull line in rawClipping. Never drop culls.`;
 
       const responseSchema = {
         type: 'OBJECT',
@@ -3651,6 +3692,8 @@
         }
 
         const deduped = deduplicateAndMergeLoads(rawExtracted);
+        const extractedCount = rawExtracted.length;
+        const mergedCount = extractedCount - deduped.length; // the same load read twice (e.g. across PDF pages)
         if (deduped.length === 0) {
           warnings.forEach(w => showToast(w, 'error'));
           showToast('No loads found in that text. To enter one load by hand, use "+ Add Load" instead.', 'error');
@@ -3666,6 +3709,7 @@
         const dominantSheetDate = Object.entries(dateCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
         const fallbackDate = dominantSheetDate || todayLocalIso();
         let usedTodayFallback = false;
+        let noDestinationCount = 0;
 
         const normalized = deduped.map(raw => {
           const milesNum = Number(raw.miles);
@@ -3686,7 +3730,19 @@
             cleanDestAddr = '';
           }
 
-          const dropOff = resolveDropOff(cleanDest, cleanDestAddr, raw.rawClipping);
+          // A load with a Move # always goes to Clemens (Hatfield, unless it says Michigan).
+          // A load with no Move # is probably going somewhere else, so don't assume Clemens.
+          const hasMoveNumber = Boolean(normalizeMoveKey(raw.moveNumber));
+          if (hasMoveNumber) {
+            const toMichigan = /\b(?:michigan|coldwater)\b|\bMI\b/i.test(`${cleanDest} ${cleanDestAddr} ${raw.rawClipping || ''}`);
+            cleanDest = 'Clemens';
+            if (!toMichigan) cleanDestAddr = '';
+          }
+          const dropOff =
+            !hasMoveNumber && !cleanDest && !cleanDestAddr
+              ? { destination: '', destinationAddress: '' }
+              : resolveDropOff(cleanDest, cleanDestAddr, raw.rawClipping);
+          if (!hasMoveNumber && !dropOff.destination) noDestinationCount += 1;
 
           let resolvedDate = normalizeSheetDate(raw.date, '') || extractDateFromText(raw.rawClipping);
           if (!resolvedDate) {
@@ -3706,7 +3762,7 @@
             pickupFarm: farmName,
             pickupAddress: cleanPickupAddr,
             farmerPhone: String(raw.farmerPhone || '').trim(),
-            destination: dropOff.destination || 'Clemens Food Group',
+            destination: dropOff.destination,
             destinationAddress: dropOff.destinationAddress,
             livestock: String(raw.livestock || '').trim() || 'Market Hogs',
             miles,
@@ -3720,6 +3776,11 @@
           };
         });
 
+        if (noDestinationCount) {
+          warnings.push(
+            `${noDestinationCount} load${noDestinationCount === 1 ? ' has' : 's have'} no Move # and no drop-off, so the drop-off was left blank. Tap Edit and fill in where ${noDestinationCount === 1 ? 'it goes' : 'they go'}.`
+          );
+        }
         if (usedTodayFallback) {
           warnings.push(
             pendingUploadText || pendingUploadImage || pendingPdfPageImages.length
@@ -3758,8 +3819,15 @@
         if (typeof onExtractionComplete === 'function') onExtractionComplete();
 
         const saved = await saveLoads(toAdd);
+
+        // Post-extraction check: every load read from the sheet must be accounted for, and
+        // every load we meant to add must really be in the database. Otherwise the whole
+        // batch is flagged for manual review.
+        const check = await verifyExtractionBatch({ extractedCount, mergedCount, skipped, toAdd, saveOk: saved });
         warnings.forEach(w => showToast(w, 'error'));
-        if (saved) {
+        if (check.mismatch) {
+          showToast(check.message, 'error');
+        } else if (saved) {
           showToast(
             `Added ${toAdd.length} load${toAdd.length === 1 ? '' : 's'} as DRAFT (${res.assignedCount} assigned, ${res.overflowCount} unassigned)` +
               `${skipped ? `. Skipped ${skipped} already on the board` : ''}. Review, then click "Push Draft Loads to Drivers".`,
@@ -3774,6 +3842,54 @@
         if (spinner) spinner.classList.add('hidden');
         if (btnText) btnText.textContent = 'Extract Loads (As Draft)';
       }
+    }
+
+    // Compares what was read from the sheet with what actually landed in the database.
+    async function verifyExtractionBatch({ extractedCount, mergedCount, skipped, toAdd, saveOk }) {
+      const { confirmLoadsSaved, uiState: ui } = window.__modStore;
+      const expected = toAdd.length;
+      const { found, error } = await confirmLoadsSaved(toAdd.map(l => l.id));
+      const inserted = found.size;
+      const accountedFor = inserted + mergedCount + skipped;
+      const mismatch = Boolean(error) || !saveOk || inserted !== expected || accountedFor !== extractedCount;
+
+      const report = {
+        at: new Date().toISOString(),
+        extractedCount,
+        mergedCount,
+        skipped,
+        expected,
+        inserted,
+        mismatch,
+        checkFailed: Boolean(error),
+        missing: toAdd
+          .filter(l => !found.has(l.id))
+          .map(l => `${l.moveNumber ? `Move #${l.moveNumber}` : 'No Move #'} at ${l.pickupFarm || 'unknown farm'} (${l.date || 'no date'})`)
+      };
+      ui.lastBatchCheck = report;
+
+      if (!mismatch) return { mismatch: false };
+
+      const note = error
+        ? `Upload check could not read the database back (${error.message || error}). ${extractedCount} loads read from the sheet.`
+        : `Upload check: ${extractedCount} loads read from the sheet, ${inserted} saved` +
+          (mergedCount ? `, ${mergedCount} merged as duplicates` : '') +
+          (skipped ? `, ${skipped} already on the board` : '') +
+          `. Numbers don't match, so check every load in this batch.`;
+
+      // Flag the ENTIRE batch. Saving the flag again also retries any load that didn't make it in.
+      const flagged = toAdd.filter(l => appState.loads.some(x => x.id === l.id));
+      flagged.forEach(l => {
+        l.needsReview = true;
+        l.reviewNote = note;
+      });
+      if (flagged.length) await saveLoads(flagged);
+      window.__modDispatcher?.renderDispatcherDashboard?.();
+
+      return {
+        mismatch: true,
+        message: `⚠ Upload needs manual review: ${extractedCount} loads read, ${inserted} of ${expected} saved. Every load from this batch is flagged REVIEW and held back from pushing until you check it.`
+      };
     }
 
     window.__modExtractor = {
@@ -3810,6 +3926,7 @@
     const activeLoads = () => appState.loads.filter(l => !l.paidAt);
 
     export function renderDispatcherDashboard() {
+      renderBatchReviewBanner();
       renderDraftPublishBanner();
       renderDriverEquityCards();
       renderDriverWeekView();
@@ -3819,12 +3936,43 @@
       renderCompletedPayrollSection();
     }
 
+    function renderBatchReviewBanner() {
+      const banner = document.getElementById('batch-review-banner');
+      if (!banner) return;
+      const flagged = appState.loads.filter(l => l.needsReview && !l.paidAt);
+      const last = uiState.lastBatchCheck;
+      const lastBad = last && last.mismatch;
+      if (!flagged.length && !lastBad) {
+        banner.classList.add('hidden');
+        return;
+      }
+      banner.classList.remove('hidden');
+      document.getElementById('batch-review-heading').textContent = flagged.length
+        ? `${flagged.length} load${flagged.length === 1 ? '' : 's'} flagged for manual review`
+        : 'Last upload did not save completely';
+      document.getElementById('batch-review-detail').textContent = lastBad
+        ? last.checkFailed
+          ? `The upload check couldn't read the database back. ${last.extractedCount} loads were read from the sheet. Check every flagged load against the sheet.`
+          : `Last upload: ${last.extractedCount} read from the sheet, ${last.inserted} of ${last.expected} saved` +
+            `${last.mergedCount ? `, ${last.mergedCount} merged duplicates` : ''}${last.skipped ? `, ${last.skipped} already on the board` : ''}. ` +
+            'Check each flagged load against the sheet, then tap "Mark Reviewed". Flagged loads are not pushed to drivers.'
+        : 'Check each flagged load against the sheet, then tap "Mark Reviewed" on it. Flagged loads are not pushed to drivers.';
+      document.getElementById('batch-review-show')?.classList.toggle('hidden', !flagged.length);
+      document.getElementById('batch-review-dismiss')?.classList.toggle('hidden', Boolean(flagged.length));
+      const list = document.getElementById('batch-review-missing');
+      const missing = lastBad ? last.missing || [] : [];
+      list.classList.toggle('hidden', !missing.length);
+      list.innerHTML = missing.length
+        ? `<li class="list-none -ml-5 font-black">Not saved (add these again):</li>` + missing.map(m => `<li>${escapeHtml(m)}</li>`).join('')
+        : '';
+    }
+
     function renderDraftPublishBanner() {
       const banner = document.getElementById('draft-publish-banner');
       const heading = document.getElementById('draft-count-heading');
       if (!banner || !heading) return;
 
-      const draftCount = activeLoads().filter(l => !l.published).length;
+      const draftCount = activeLoads().filter(l => !l.published && !l.needsReview).length;
       if (draftCount > 0) {
         banner.classList.remove('hidden');
         banner.classList.add('flex');
@@ -4006,7 +4154,7 @@
     function loadSearchText(l) {
       const isUnassigned = !l.driverId || l.driverId === OVERFLOW;
       const driverName = isUnassigned ? 'unassigned overflow' : appState.drivers.find(d => d.id === l.driverId)?.name || '';
-      const status = l.paidAt ? 'paid' : l.completed ? 'completed' : l.published ? 'live' : 'draft';
+      const status = (l.paidAt ? 'paid' : l.completed ? 'completed' : l.published ? 'live' : 'draft') + (l.needsReview ? ' review needs review flagged' : '');
       let longDate = '';
       if (l.date) {
         const d = new Date(`${l.date}T12:00:00`);
@@ -4066,7 +4214,13 @@
     function buildLoadCardElement(load) {
       const card = document.createElement('div');
       card.className = `rounded-2xl border-2 p-4 flex flex-col justify-between space-y-3 transition ${
-        load.completed ? 'bg-emerald-50/70 border-emerald-300' : !load.published ? 'bg-amber-50/40 border-amber-300' : 'bg-white border-slate-200'
+        load.needsReview
+          ? 'bg-orange-50/50 border-orange-500'
+          : load.completed
+          ? 'bg-emerald-50/70 border-emerald-300'
+          : !load.published
+          ? 'bg-amber-50/40 border-amber-300'
+          : 'bg-white border-slate-200'
       }`;
 
       const isUnassigned = !load.driverId || load.driverId === OVERFLOW;
@@ -4093,6 +4247,17 @@
 
       card.innerHTML = `
         <div class="space-y-2.5">
+          ${
+            load.needsReview
+              ? `<div class="bg-orange-50 border-2 border-orange-500 rounded-xl px-2.5 py-2 space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="bg-orange-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">&#128269; Review</span>
+                    <button type="button" data-id="${id}" onclick="markLoadReviewed(this.dataset.id)" class="bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg cursor-pointer">Mark Reviewed</button>
+                  </div>
+                  <div class="text-[11px] font-semibold text-orange-950">${escapeHtml(load.reviewNote || 'Check this load against the sheet.')}</div>
+                </div>`
+              : ''
+          }
           ${
             timingWarning
               ? `<div class="bg-red-50 border border-red-300 text-red-800 text-[11px] font-bold rounded-xl px-2.5 py-1.5">&#9888; ${escapeHtml(timingWarning)}</div>`
@@ -4157,6 +4322,11 @@
         </div>
 
         <div class="pt-2 border-t border-slate-200 space-y-2">
+          ${
+            !load.published && load.driverPinned && !isUnassigned
+              ? `<div class="text-[10px] font-extrabold text-slate-500">&#128204; You picked this driver. Re-Balance won't move it, and it goes to them when pushed.</div>`
+              : ''
+          }
           <select
             data-id="${id}"
             onchange="reassignLoad(this.dataset.id, this.value)"
@@ -4701,6 +4871,18 @@
       renderOverflowPool();
     }
 
+    function showReviewLoads() {
+      const input = document.getElementById('dispatch-search-input');
+      if (input) input.value = 'review';
+      setDispatchSearch('review');
+      document.getElementById('dispatch-search-input')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    function dismissBatchReview() {
+      uiState.lastBatchCheck = null;
+      renderBatchReviewBanner();
+    }
+    Object.assign(window, { showReviewLoads, dismissBatchReview });
+
     window.__modDispatcher = {
       renderDispatcherDashboard,
       renderCompletedPayrollSection,
@@ -4942,7 +5124,7 @@
                   <span class="text-2xl leading-none">&#9888;</span>
                   <div>
                     <div class="font-black text-base uppercase tracking-wide">Culls on this load${culls.count ? `: ${culls.count}` : ''}</div>
-                    <div class="text-xs font-semibold text-red-100">Check the dispatch notes below for details.</div>
+                    <div class="text-xs font-semibold text-red-100">Tap "View Dispatch Clipping / Notes" below for details.</div>
                   </div>
                 </div>`
               : ''
@@ -4997,7 +5179,7 @@
 
           ${
             load.rawClipping
-              ? `<details ${culls ? 'open' : ''} class="text-xs bg-slate-100 rounded-xl p-3 border border-slate-200">
+              ? `<details class="text-xs bg-slate-100 rounded-xl p-3 border border-slate-200">
                   <summary class="font-extrabold text-slate-700 cursor-pointer">View Dispatch Clipping / Notes</summary>
                   <pre class="mt-2 whitespace-pre-wrap font-sans text-slate-600">${escapeHtml(load.rawClipping)}</pre>
                 </details>`
@@ -5158,12 +5340,33 @@
 
     let companyInviteToken = '';
 
+    let lockedInviteToken = '';
+
     function readUrlParams() {
       const params = new URLSearchParams(window.location.search);
       const invite = params.get('invite');
       if (invite) {
+        lockedInviteToken = invite.trim();
         const inviteInput = document.getElementById('driver-auth-invite');
-        if (inviteInput) inviteInput.value = invite;
+        if (inviteInput) {
+          // The code from the link is locked: it can't be typed over, cut, pasted into or cleared
+          inviteInput.value = lockedInviteToken;
+          inviteInput.readOnly = true;
+          inviteInput.setAttribute('aria-readonly', 'true');
+          inviteInput.classList.add('bg-slate-100', 'text-slate-500', 'cursor-not-allowed', 'select-none');
+          const restore = () => {
+            if (inviteInput.value !== lockedInviteToken) inviteInput.value = lockedInviteToken;
+          };
+          ['input', 'change', 'cut', 'paste', 'drop', 'keydown'].forEach(evt =>
+            inviteInput.addEventListener(evt, e => {
+              if (evt === 'keydown' && ['Tab', 'Shift'].includes(e.key)) return;
+              if (evt !== 'input' && evt !== 'change') e.preventDefault();
+              restore();
+            })
+          );
+        }
+        const hint = document.getElementById('driver-invite-hint');
+        if (hint) hint.innerHTML = '&#128274; locked from your invite link';
         toggleDriverSignUpFields(true);
         showOnlyLoginCard('driver');
       }
@@ -5186,7 +5389,7 @@
     }
 
     async function redeemInvite(user) {
-      const token = val('driver-auth-invite').trim();
+      const token = (lockedInviteToken || val('driver-auth-invite')).trim();
       if (!token) return null;
       const fullName = val('driver-auth-fullname').trim() || user.user_metadata?.full_name || '';
       const { error } = await supabase.rpc('redeem_driver_invite', { p_token: token, p_full_name: fullName });
@@ -5257,7 +5460,7 @@
       const email = val('driver-auth-email').trim();
       const password = val('driver-auth-password');
       const fullName = val('driver-auth-fullname').trim();
-      const token = val('driver-auth-invite').trim();
+      const token = (lockedInviteToken || val('driver-auth-invite')).trim();
 
       if (!email || !password) {
         showToast('Enter your email and a password to register.', 'error');
@@ -5686,16 +5889,43 @@
     // ---------------------------------------------------------------------------
     // Publishing, completion, assignment
     // ---------------------------------------------------------------------------
+    async function markLoadReviewed(loadId) {
+      if (!requireDispatcher()) return;
+      const target = findLoad(loadId);
+      if (!target) return;
+      const group = splitGroup(target);
+      group.forEach(l => {
+        l.needsReview = false;
+        l.reviewNote = '';
+      });
+      const left = appState.loads.filter(l => l.needsReview && !l.paidAt).length;
+      if (!left && uiState.lastBatchCheck) uiState.lastBatchCheck.mismatch = false;
+      renderDispatcherDashboard();
+      if (await saveLoads(group)) {
+        showToast(left ? `Marked reviewed. ${left} still need review.` : 'All flagged loads reviewed.', 'success');
+      }
+    }
+
     async function publishAllDraftLoads() {
       if (!requireDispatcher()) return;
-      const changed = appState.loads.filter(l => !l.published && !l.paidAt);
-      if (changed.length === 0) return;
+      const held = appState.loads.filter(l => !l.published && !l.paidAt && l.needsReview).length;
+      const changed = appState.loads.filter(l => !l.published && !l.paidAt && !l.needsReview);
+      if (changed.length === 0) {
+        if (held) showToast(`${held} draft load${held === 1 ? ' is' : 's are'} flagged for review. Check ${held === 1 ? 'it' : 'them'} and tap "Mark Reviewed" first.`, 'error');
+        return;
+      }
       changed.forEach(l => {
         l.published = true;
       });
       renderDispatcherDashboard();
       if (await saveLoads(changed)) {
-        showToast(`Pushed ${changed.length} load${changed.length === 1 ? '' : 's'} live to driver portals!`, 'success');
+        const noDriver = changed.filter(l => !l.driverId || l.driverId === OVERFLOW).length;
+        showToast(
+          `Pushed ${changed.length} load${changed.length === 1 ? '' : 's'} live to driver portals!` +
+            (held ? ` ${held} flagged for review ${held === 1 ? 'was' : 'were'} held back.` : '') +
+            (noDriver ? ` ${noDriver} ha${noDriver === 1 ? 's' : 've'} no driver yet, so nobody sees ${noDriver === 1 ? 'it' : 'them'} until you pick one.` : ''),
+          noDriver ? 'info' : 'success'
+        );
       }
     }
 
@@ -5705,6 +5935,10 @@
       if (!target) return;
       const nextPub = !target.published;
       const group = splitGroup(target);
+      if (nextPub && group.some(l => l.needsReview)) {
+        showToast('This load is flagged for review. Check it and tap "Mark Reviewed" before pushing it.', 'error');
+        return;
+      }
       group.forEach(l => {
         l.published = nextPub;
       });
@@ -5771,6 +6005,7 @@
 
       group.forEach(l => {
         l.driverId = newDriverId;
+        l.driverPinned = newDriverId !== OVERFLOW;
       });
       renderDispatcherDashboard();
       if (await saveLoads(group)) {
@@ -5786,11 +6021,12 @@
     // keep their driver so nobody's schedule changes under them.
     async function rebalanceExistingWeek() {
       if (!requireDispatcher()) return;
+      const isUnassigned = l => !l.driverId || l.driverId === OVERFLOW;
       const toBalance = appState.loads.filter(
-        l => !l.completed && !l.paidAt && (!l.published || !l.driverId || l.driverId === OVERFLOW)
+        l => !l.completed && !l.paidAt && (isUnassigned(l) || (!l.published && !l.driverPinned))
       );
       if (toBalance.length === 0) {
-        showToast('Nothing to re-balance. Only Draft and Unassigned loads are re-balanced; live loads keep their driver.', 'info');
+        showToast('Nothing to re-balance. Loads you assigned by hand and live loads keep their driver.', 'info');
         return;
       }
       showToast('Checking drive times between loads...', 'info');
@@ -5800,7 +6036,7 @@
       const res = autoBalanceIncomingBatch(toBalance);
       renderDispatcherDashboard();
       if (await saveLoads(toBalance)) {
-        showToast(`Re-balanced ${toBalance.length} Draft/Unassigned loads (${res.assignedCount} assigned, ${res.overflowCount} unassigned). Live loads were not moved.`, 'success');
+        showToast(`Re-balanced ${toBalance.length} Draft/Unassigned loads (${res.assignedCount} assigned, ${res.overflowCount} unassigned). Live loads and loads you assigned by hand were not moved.`, 'success');
       }
     }
 
@@ -6057,7 +6293,7 @@
         showToast('Enter the pickup farm address first.', 'error');
         return;
       }
-      const drop = resolveDropOff(val('field-destination'), val('field-destination-address'), val('field-notes'));
+      const drop = resolveDropOff(val('field-destination'), val('field-destination-address'), val('field-notes'), val('field-move-number'));
       setVal('field-destination', drop.destination);
       setVal('field-destination-address', drop.destinationAddress);
       const btn = document.getElementById('get-miles-btn');
@@ -6226,9 +6462,10 @@
       for (const l of targets) {
         l.pickupAddress = addr;
         if (l.completed) continue;
-        const drop = resolveDropOff(l.destination, l.destinationAddress, l.rawClipping);
+        const drop = resolveDropOff(l.destination, l.destinationAddress, l.rawClipping, l.moveNumber || '');
         l.destination = drop.destination || l.destination;
         l.destinationAddress = drop.destinationAddress;
+        if (!l.destinationAddress && !l.destination) continue;
         const r = await getDrivingMiles(addr, l.destinationAddress || l.destination);
         if (r.miles) {
           l.miles = r.miles;
@@ -6275,6 +6512,11 @@
         moveNumber,
         splitTag: existingLoad ? existingLoad.splitTag || '' : '',
         driverId: driverChoice === 'AUTO' ? OVERFLOW : driverChoice,
+        // Picking a driver by hand pins them (an edit that leaves the driver alone keeps the old setting)
+        driverPinned:
+          driverChoice !== 'AUTO' &&
+          driverChoice !== OVERFLOW &&
+          (existingLoad ? Boolean(existingLoad.driverPinned) || existingLoad.driverId !== driverChoice : true),
         date,
         pickupTime: val('field-pickup-time') || '06:00',
         dropoffTime: val('field-dropoff-time') || '09:00',
@@ -6302,6 +6544,7 @@
           p.moveNumber = loadObj.moveNumber;
           p.date = loadObj.date;
           p.driverId = loadObj.driverId;
+          p.driverPinned = loadObj.driverPinned;
           p.published = loadObj.published;
         });
         const idx = appState.loads.findIndex(l => l.id === existingLoad.id);
@@ -6743,6 +6986,7 @@
       updateDriverCutoff,
       copyDriverInviteLink,
       copyCompanyInviteLink,
+      markLoadReviewed,
       sendPasswordReset,
       saveNewPassword,
       openForgotPinModal,
