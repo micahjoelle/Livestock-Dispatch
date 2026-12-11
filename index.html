@@ -1120,6 +1120,18 @@
       return digitsOnly.length >= 4 ? digitsOnly : '';
     }
 
+    // Culls riding on a load: looks in the livestock line and the original dispatch text.
+    // Returns null when there are none, or { count } (count is null if no number is printed).
+    export function cullInfo(load) {
+      const text = `${load?.livestock || ''}\n${load?.rawClipping || ''}`;
+      if (!/\bculls?\b/i.test(text)) return null;
+      const withNumber =
+        text.match(/\b([1-9]\d{0,2})\s*(?:hd\s*|head\s*)?culls?\b/i) || text.match(/\bculls?\s*[:\-=]?\s*([1-9]\d{0,2})\b/i);
+      if (withNumber) return { count: Number(withNumber[1]) };
+      if (/\b(?:no|0|zero)\s+culls?\b|\bculls?\s*[:\-=]?\s*(?:0|none|no)\b/i.test(text)) return null;
+      return { count: null };
+    }
+
     export function normalizeSplitKey(rawSplit) {
       const s = String(rawSplit || '').toLowerCase().trim();
       if (!s || s.includes('cull')) return '';
@@ -1287,6 +1299,7 @@
     }
 
     window.__modMath = {
+      cullInfo,
       DAY_NAMES,
       WASHOUT_MINUTES,
       timeToMinutes,
@@ -3471,7 +3484,8 @@
        - destinationAddress MUST ONLY be the Kill Plant's city/state or plant address from the A (Arrival) row. If the A row has no plant address, leave destinationAddress as "".
        - If a value is not printed on the sheet, return "" (or 0 for miles). Never guess.
        - Copy the complete, untruncated dispatch text block for each load into rawClipping.
-    4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").`;
+    4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").
+    5. Culls: If a load has culls (cull sows/hogs riding with the load), ALWAYS include them in the livestock field with the count, e.g. "160 Market Hogs + 8 Culls", and keep the cull line in rawClipping. Never drop culls.`;
 
       const responseSchema = {
         type: 'OBJECT',
@@ -4088,6 +4102,10 @@
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="bg-haul-navy text-white text-xs font-black px-2.5 py-0.5 rounded-md">Move #${escapeHtml(load.moveNumber || 'N/A')}</span>
               <span class="text-xs font-extrabold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">${escapeHtml(formatDisplayDate(load.date))}</span>
+              ${(() => {
+                const c = window.__modMath.cullInfo(load);
+                return c ? `<span class="bg-red-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">&#9888; Culls${c.count ? ` (${c.count})` : ''}</span>` : '';
+              })()}
               ${
                 load.splitTag
                   ? `<span class="bg-purple-100 text-purple-900 border border-purple-300 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">SPLIT LOAD (${escapeHtml(load.splitTag)})</span>`
@@ -4911,10 +4929,24 @@
         const dropoffMapQuery = encodeURIComponent(load.destinationAddress || load.destination || '');
         const telDigits = String(load.farmerPhone || '').replace(/[^\d+]/g, '');
 
+        const culls = window.__modMath.cullInfo(load);
         const card = document.createElement('div');
-        card.className = `rounded-2xl border-2 p-5 shadow-sm space-y-4 ${load.completed ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-slate-200'}`;
+        card.className = `rounded-2xl border-2 p-5 shadow-sm space-y-4 ${
+          load.completed ? 'bg-emerald-50 border-emerald-300' : culls ? 'bg-white border-red-500' : 'bg-white border-slate-200'
+        }`;
 
         card.innerHTML = `
+          ${
+            culls
+              ? `<div class="bg-red-600 text-white rounded-xl px-4 py-3 flex items-center gap-3 shadow-sm">
+                  <span class="text-2xl leading-none">&#9888;</span>
+                  <div>
+                    <div class="font-black text-base uppercase tracking-wide">Culls on this load${culls.count ? `: ${culls.count}` : ''}</div>
+                    <div class="text-xs font-semibold text-red-100">Check the dispatch notes below for details.</div>
+                  </div>
+                </div>`
+              : ''
+          }
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="bg-haul-navy text-white text-xs font-black px-3 py-1 rounded-lg">Move #${escapeHtml(load.moveNumber || 'N/A')}</span>
@@ -4965,7 +4997,7 @@
 
           ${
             load.rawClipping
-              ? `<details class="text-xs bg-slate-100 rounded-xl p-3 border border-slate-200">
+              ? `<details ${culls ? 'open' : ''} class="text-xs bg-slate-100 rounded-xl p-3 border border-slate-200">
                   <summary class="font-extrabold text-slate-700 cursor-pointer">View Dispatch Clipping / Notes</summary>
                   <pre class="mt-2 whitespace-pre-wrap font-sans text-slate-600">${escapeHtml(load.rawClipping)}</pre>
                 </details>`
