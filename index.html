@@ -973,6 +973,46 @@
     </div>
   </div>
 
+  <!-- Farm Note (shared by all drivers & dispatchers in the company) -->
+  <div id="farm-note-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+      <div class="bg-amber-600 text-white px-5 py-4 flex items-center justify-between">
+        <h3 id="farm-note-title" class="font-extrabold text-lg">Farm Note</h3>
+        <button type="button" onclick="closeFarmNoteModal()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <div class="p-5 space-y-3">
+        <p class="text-xs text-slate-600 leading-snug">Every driver who goes to this farm will see this note. Any driver can change or delete it.</p>
+        <textarea id="farm-note-text" rows="5" maxlength="1000" placeholder="e.g. Back in at the second lane, gate code 1234, watch the low wire by the barn" class="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-amber-600 focus:outline-none"></textarea>
+        <div class="flex gap-2">
+          <button type="button" id="farm-note-delete-btn" onclick="deleteFarmNoteFromModal()" class="flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-extrabold py-3 rounded-xl cursor-pointer">Delete Note</button>
+          <button type="button" onclick="saveFarmNoteFromModal()" class="flex-[2] bg-amber-600 hover:bg-amber-700 text-white font-extrabold py-3 rounded-xl cursor-pointer">Save Note</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Driver Load History (calendar) -->
+  <div id="driver-history-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="bg-emerald-900 text-white px-5 py-4 flex items-center justify-between">
+        <div>
+          <h3 id="driver-history-title" class="font-extrabold text-lg">Load History</h3>
+          <p class="text-xs text-emerald-200">Tap a week to see its completed loads. Kept for 14 months.</p>
+        </div>
+        <button type="button" onclick="closeDriverHistory()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <div class="p-4 overflow-y-auto space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" id="history-prev-btn" onclick="historyShiftMonth(-1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-extrabold text-sm cursor-pointer disabled:opacity-40">&larr;</button>
+          <span id="history-month-label" class="font-black text-slate-900"></span>
+          <button type="button" id="history-next-btn" onclick="historyShiftMonth(1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-extrabold text-sm cursor-pointer disabled:opacity-40">&rarr;</button>
+        </div>
+        <div id="history-calendar" class="space-y-1"></div>
+        <div id="history-week-detail"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal 4: Two-Step Delete Verification -->
   <!-- Drop a map pin for a farm with no address -->
   <div id="farm-pin-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[60] flex items-center justify-center p-3 no-print">
@@ -1315,9 +1355,11 @@
       rates: { ...DEFAULT_RATES },
       farmPayRates: {},
       farmLocations: {},       // farm key -> { name, address, lat, lng }
+      farmNotes: {},           // farm key -> { note, farmName, updatedByName, updatedAt } (shared with drivers)
       driverWeekStats: [],     // saved weekly totals per driver (fairness history)
       drivers: [],
-      loads: []
+      loads: [],
+      loadArchive: new Map() // older paid loads, downloaded only when history is opened
     };
 
     export const uiState = {
@@ -1380,9 +1422,11 @@
         rates: { ...DEFAULT_RATES },
         farmPayRates: {},
         farmLocations: {},
+        farmNotes: {},
         driverWeekStats: [],
         drivers: [],
-        loads: []
+        loads: [],
+        loadArchive: new Map()
       });
       uiState.selectedDriverFilterId = 'ALL';
       uiState.selectedDayFilter = 'ALL';
@@ -1543,6 +1587,82 @@
     // ---------------------------------------------------------------------------
     // Reading
     // ---------------------------------------------------------------------------
+    // Paid loads older than this are "history" and are not downloaded with the board.
+    const RECENT_LOAD_DAYS = 56;
+    function recentLoadCutoffIso() {
+      const d = new Date();
+      d.setDate(d.getDate() - RECENT_LOAD_DAYS);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    // Supabase returns at most 1000 rows per request, so read in pages.
+    async function fetchAllRows(makeQuery, pageSize = 1000) {
+      const rows = [];
+      for (let from = 0; ; from += pageSize) {
+        const { data, error } = await makeQuery().range(from, from + pageSize - 1);
+        if (error) return { data: null, error };
+        rows.push(...(data || []));
+        if (!data || data.length < pageSize) break;
+      }
+      return { data: rows, error: null };
+    }
+
+    // Recent loads win; archived (older paid) loads already downloaded are kept alongside.
+    function mergeWithArchive(recent) {
+      const ids = new Set(recent.map(l => l.id));
+      const extra = [...appState.loadArchive.values()].filter(l => !ids.has(l.id));
+      return extra.length ? [...extra, ...recent].sort((a, b) => (a.date || '').localeCompare(b.date || '')) : recent;
+    }
+
+    // Downloads older paid loads (all drivers, or one driver) for history and search.
+    export async function fetchLoadHistory(driverId = null) {
+      const companyId = appState.companyId;
+      if (!companyId) return false;
+      const res = await fetchAllRows(() => {
+        let q = supabase
+          .from('loads')
+          .select('*')
+          .eq('company_id', companyId)
+          .eq('completed', true)
+          .not('paid_at', 'is', null)
+          .lt('load_date', recentLoadCutoffIso());
+        if (driverId) q = q.eq('driver_id', driverId);
+        return q.order('load_date', { ascending: true }).order('id', { ascending: true });
+      });
+      if (res.error || companyId !== appState.companyId) {
+        if (res.error) console.warn('History read failed:', res.error.message || res.error);
+        return false;
+      }
+      res.data.map(mapDbRowToLoad).forEach(l => appState.loadArchive.set(l.id, l));
+      appState.loads = mergeWithArchive(appState.loads);
+      return true;
+    }
+
+    // Farm notes: any driver or dispatcher in the company can add, edit or delete them.
+    export async function saveFarmNote(farmName, note, byName) {
+      const key = normalizeFarmKey(farmName);
+      if (!appState.companyId || !key) return { error: { message: 'No farm name on this load.' } };
+      const row = {
+        company_id: appState.companyId,
+        farm_key: key,
+        farm_name: String(farmName || '').trim(),
+        note: String(note || '').trim(),
+        updated_by_name: byName || null,
+        updated_at: new Date().toISOString()
+      };
+      const { error } = await supabase.from('farm_notes').upsert(row, { onConflict: 'company_id,farm_key' });
+      if (!error) appState.farmNotes[key] = { note: row.note, farmName: row.farm_name, updatedByName: row.updated_by_name, updatedAt: row.updated_at };
+      return { error };
+    }
+
+    export async function deleteFarmNote(farmName) {
+      const key = normalizeFarmKey(farmName);
+      if (!appState.companyId || !key) return { error: null };
+      const { error } = await supabase.from('farm_notes').delete().eq('company_id', appState.companyId).eq('farm_key', key);
+      if (!error) delete appState.farmNotes[key];
+      return { error };
+    }
+
     export async function fetchTenantDataFromSupabase() {
       const companyId = appState.companyId;
       if (!companyId) {
@@ -1552,7 +1672,7 @@
       const seq = ++fetchSeq;
 
       try {
-        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes] = await Promise.all([
+        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes] = await Promise.all([
           supabase.from('companies').select('id, name, pay_mode, rates').eq('id', companyId).maybeSingle(),
           // The PIN column is never requested
           supabase
@@ -1560,7 +1680,17 @@
             .select('id, company_id, name, phone, email, days_off, avoid_night, cutoff_time, created_at')
             .eq('company_id', companyId)
             .order('created_at', { ascending: true }),
-          supabase.from('loads').select('*').eq('company_id', companyId).order('load_date', { ascending: true }),
+          // Everything not yet paid, plus paid loads from the last 8 weeks. Older paid
+          // loads stay in the database and load only when someone opens history.
+          fetchAllRows(() =>
+            supabase
+              .from('loads')
+              .select('*')
+              .eq('company_id', companyId)
+              .or(`paid_at.is.null,load_date.gte.${recentLoadCutoffIso()}`)
+              .order('load_date', { ascending: true })
+              .order('id', { ascending: true })
+          ),
           isStaff()
             ? supabase.from('farm_pay_rates').select('farm_key, rate_amount').eq('company_id', companyId)
             : Promise.resolve({ data: [], error: null }),
@@ -1573,7 +1703,9 @@
                 .select('driver_id, week_start, trailer_loads, pay, miles, quality')
                 .eq('company_id', companyId)
                 .gte('week_start', new Date(Date.now() - 1000 * 60 * 60 * 24 * 7 * 8).toISOString().slice(0, 10))
-            : Promise.resolve({ data: [], error: null })
+            : Promise.resolve({ data: [], error: null }),
+          // Farm notes are shared by everyone in the company, drivers included
+          supabase.from('farm_notes').select('farm_key, farm_name, note, updated_by_name, updated_at').eq('company_id', companyId)
         ]);
 
         if (compRes.error) throw compRes.error;
@@ -1590,7 +1722,7 @@
           updateCompanyBadgeUI();
         }
         appState.drivers = (drvRes.data || []).map(mapDbRowToDriver);
-        appState.loads = (loadRes.data || []).map(mapDbRowToLoad);
+        appState.loads = mergeWithArchive((loadRes.data || []).map(mapDbRowToLoad));
 
         if (!rateRes.error && Array.isArray(rateRes.data)) {
           const rateMap = {};
@@ -1605,6 +1737,13 @@
             locMap[r.farm_key] = { name: r.farm_name, address: r.address, lat: r.lat, lng: r.lng };
           });
           appState.farmLocations = locMap;
+        }
+        if (!farmNoteRes.error && Array.isArray(farmNoteRes.data)) {
+          const noteMap = {};
+          farmNoteRes.data.forEach(r => {
+            noteMap[r.farm_key] = { note: r.note, farmName: r.farm_name, updatedByName: r.updated_by_name, updatedAt: r.updated_at };
+          });
+          appState.farmNotes = noteMap;
         }
         if (!weekStatRes.error && Array.isArray(weekStatRes.data)) {
           appState.driverWeekStats = weekStatRes.data.map(r => ({
@@ -1680,6 +1819,7 @@
     export function deleteLoadsByIds(ids) {
       const list = (ids || []).filter(Boolean);
       if (list.length === 0) return Promise.resolve(true);
+      list.forEach(id => appState.loadArchive.delete(id));
       return runWrite('deletion', async companyId => {
         for (const part of chunk(list, 100)) {
           const { error } = await supabase.from('loads').delete().eq('company_id', companyId).in('id', part);
@@ -1814,6 +1954,7 @@
         .on('postgres_changes', { event: '*', schema: 'public', table: 'companies', filter: `id=eq.${companyId}` }, scheduleRefetch)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_pay_rates', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_locations', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_notes', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .subscribe(status => {
           if (status === 'SUBSCRIBED') updateSyncIndicator('Live Synced', 'bg-emerald-400');
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') updateSyncIndicator('Live Updates Paused', 'bg-amber-400');
@@ -1858,6 +1999,9 @@
       getSavedFarmRate,
       calculateLoadPay,
       fetchTenantDataFromSupabase,
+      fetchLoadHistory,
+      saveFarmNote,
+      deleteFarmNote,
       saveLoads,
       deleteLoadsByIds,
       saveDrivers,
@@ -3891,9 +4035,16 @@
       renderMasterDispatchBoard();
     }
 
+    let searchArchiveLoaded = false;
     export function setDispatchSearchIncludePaid(checked) {
       uiState.searchIncludePaid = Boolean(checked);
       renderMasterDispatchBoard();
+      if (uiState.searchIncludePaid && !searchArchiveLoaded) {
+        window.__modStore.fetchLoadHistory().then(ok => {
+          if (ok) searchArchiveLoaded = true;
+          renderMasterDispatchBoard();
+        });
+      }
     }
 
     Object.assign(window, { setDispatchSearch, clearDispatchSearch, setDispatchSearchIncludePaid });
@@ -3959,7 +4110,11 @@
           <div class="space-y-1.5 text-xs">
             <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
               <div class="flex justify-between gap-2 font-extrabold text-slate-900">
-                <span>P: ${escapeHtml(load.pickupFarm)}</span>
+                <span>P: ${escapeHtml(load.pickupFarm)}${
+                  appState.farmNotes?.[String(load.pickupFarm || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()]?.note
+                    ? ` <button type="button" data-farm="${escapeHtml(load.pickupFarm)}" onclick="openFarmNoteModal(this.dataset.farm)" title="Farm note" class="cursor-pointer">&#128221;</button>`
+                    : ''
+                }</span>
                 <span class="text-haul-amber shrink-0">${escapeHtml(formatTime12Hr(load.pickupTime))}</span>
               </div>
               ${
@@ -4045,13 +4200,15 @@
       const completedLoads = getUnpaidCompletedLoads('ALL');
 
       if (completedLoads.length === 0) {
-        container.innerHTML = `<p class="text-sm text-slate-500 font-semibold text-center py-6">No unpaid completed loads. When drivers tap "Completed" on their phone, their loads appear here until you mark them paid.</p>`;
+        container.innerHTML =
+          historyChipsHtml() +
+          `<p class="text-sm text-slate-500 font-semibold text-center py-6">No unpaid completed loads. When drivers tap "Completed" on their phone, their loads appear here until you mark them paid.</p>`;
         return;
       }
 
       const driversToShow = selectedDriverId === 'ALL' ? appState.drivers : appState.drivers.filter(d => d.id === selectedDriverId);
 
-      container.innerHTML = '';
+      container.innerHTML = historyChipsHtml();
       driversToShow.forEach(drv => {
         const drvCompleted = completedLoads
           .filter(l => l.driverId === drv.id)
@@ -4065,7 +4222,7 @@
         block.innerHTML = `
           <div class="bg-slate-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
             <div>
-              <span class="font-black text-slate-900 text-base">${escapeHtml(drv.name)}</span>
+              <button type="button" data-id="${escapeHtml(drv.id)}" onclick="openDriverHistory(this.dataset.id)" title="See ${escapeHtml(drv.name)}'s load history" class="font-black text-slate-900 text-base underline decoration-dotted underline-offset-4 hover:text-emerald-800 cursor-pointer">${escapeHtml(drv.name)} &#128197;</button>
               <span class="text-xs font-bold text-slate-600 ml-2">(${trailerRuns} completed run${trailerRuns === 1 ? '' : 's'})</span>
             </div>
             <div class="flex items-center gap-3">
@@ -4089,6 +4246,7 @@
                   <th class="py-2 px-3">Pickup Farm &rarr; Drop-Off</th>
                   <th class="py-2 px-3 text-right">Miles</th>
                   <th class="py-2 px-3 text-right">Pay</th>
+                  <th class="py-2 px-3 no-print">Fix</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-200">
@@ -4101,6 +4259,19 @@
                     <td class="py-2 px-3">${escapeHtml(l.pickupFarm)} &rarr; ${escapeHtml(l.destination)}</td>
                     <td class="py-2 px-3 text-right">${escapeHtml(l.miles)} mi</td>
                     <td class="py-2 px-3 text-right font-extrabold text-emerald-800">${loadPayLabel(l, appState.loads)}</td>
+                    <td class="py-2 px-3 no-print">
+                      <div class="flex flex-wrap items-center gap-1">
+                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="openLoadModal(this.dataset.id)" title="Change the pay (or anything else) on this load" class="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-bold cursor-pointer">Edit Pay</button>
+                        <select data-id="${escapeHtml(l.id)}" onchange="if(this.value){ reassignLoad(this.dataset.id, this.value); }" title="Move this completed load to another driver" class="rounded-md border border-slate-300 bg-white px-1.5 py-1 font-bold text-slate-800">
+                          <option value="">Move to&hellip;</option>
+                          ${appState.drivers
+                            .filter(d => d.id !== drv.id)
+                            .map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`)
+                            .join('')}
+                        </select>
+                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="requestDeleteLoadVerification(this.dataset.id)" class="px-2 py-1 rounded-md bg-red-50 hover:bg-red-100 text-red-700 font-bold cursor-pointer">Delete</button>
+                      </div>
+                    </td>
                   </tr>`
                   )
                   .join('')}
@@ -4122,6 +4293,164 @@
         }
       }
     }
+
+    // ---------------------------------------------------------------------------
+    // Driver Load History: month calendar -> pick a week -> its completed loads
+    // ---------------------------------------------------------------------------
+    const HISTORY_MONTHS = 14;
+    const historyState = { driverId: null, year: 0, month: 0, weekMonday: null, fetched: new Set() };
+
+    function historyChipsHtml() {
+      if (!appState.drivers.length) return '';
+      return `
+        <div class="no-print flex flex-wrap items-center gap-1.5">
+          <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mr-1">&#128197; Load History:</span>
+          ${appState.drivers
+            .map(
+              d => `<button type="button" data-id="${escapeHtml(d.id)}" onclick="openDriverHistory(this.dataset.id)" class="bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-bold text-xs px-2.5 py-1 rounded-lg cursor-pointer">${escapeHtml(d.name)}</button>`
+            )
+            .join('')}
+        </div>`;
+    }
+
+    const historyLoadsFor = driverId => appState.loads.filter(l => l.completed && l.driverId === driverId && l.date);
+
+    function historyBounds() {
+      const now = new Date();
+      const max = { y: now.getFullYear(), m: now.getMonth() };
+      const minD = new Date(now.getFullYear(), now.getMonth() - HISTORY_MONTHS, 1);
+      return { max, min: { y: minD.getFullYear(), m: minD.getMonth() } };
+    }
+
+    function openDriverHistory(driverId) {
+      const drv = appState.drivers.find(d => d.id === driverId);
+      if (!drv) return;
+      const now = new Date();
+      historyState.driverId = driverId;
+      historyState.year = now.getFullYear();
+      historyState.month = now.getMonth();
+      historyState.weekMonday = null;
+      document.getElementById('driver-history-title').textContent = `${drv.name}: Load History`;
+      document.getElementById('driver-history-modal')?.classList.remove('hidden');
+      renderDriverHistory();
+      // Older paid loads aren't on the board; fetch this driver's once, then redraw
+      if (!historyState.fetched.has(driverId)) {
+        window.__modStore.fetchLoadHistory(driverId).then(ok => {
+          if (ok) historyState.fetched.add(driverId);
+          if (historyState.driverId === driverId) renderDriverHistory();
+        });
+      }
+    }
+
+    function closeDriverHistory() {
+      document.getElementById('driver-history-modal')?.classList.add('hidden');
+    }
+
+    function historyShiftMonth(delta) {
+      const d = new Date(historyState.year, historyState.month + delta, 1);
+      const { min, max } = historyBounds();
+      const key = d.getFullYear() * 12 + d.getMonth();
+      if (key < min.y * 12 + min.m || key > max.y * 12 + max.m) return;
+      historyState.year = d.getFullYear();
+      historyState.month = d.getMonth();
+      renderDriverHistory();
+    }
+
+    function historySelectWeek(mondayIso) {
+      historyState.weekMonday = mondayIso;
+      renderDriverHistory();
+      document.getElementById('history-week-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function renderDriverHistory() {
+      const { year, month, driverId, weekMonday } = historyState;
+      const loads = historyLoadsFor(driverId);
+      const byDay = new Map();
+      loads.forEach(l => byDay.set(l.date, (byDay.get(l.date) || 0) + 1));
+
+      const label = new Date(year, month, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      document.getElementById('history-month-label').textContent = label;
+      const { min, max } = historyBounds();
+      const key = year * 12 + month;
+      document.getElementById('history-prev-btn').disabled = key <= min.y * 12 + min.m;
+      document.getElementById('history-next-btn').disabled = key >= max.y * 12 + max.m;
+
+      // Weeks (Mon-Sun) that touch this month
+      const firstIso = isoFromDate(new Date(year, month, 1));
+      const lastIso = isoFromDate(new Date(year, month + 1, 0));
+      const weeks = [];
+      for (let mon = mondayOfIso(firstIso); mon <= lastIso; mon = addDaysIso(mon, 7)) weeks.push(mon);
+
+      const header = `<div class="grid grid-cols-8 gap-1 text-[10px] font-extrabold uppercase text-slate-400 text-center">
+          ${WEEK_DAY_NAMES.map(n => `<div>${n}</div>`).join('')}<div>Loads</div></div>`;
+
+      const rows = weeks
+        .map(mon => {
+          let weekCount = 0;
+          const cells = Array.from({ length: 7 }, (_, i) => {
+            const iso = addDaysIso(mon, i);
+            const d = dateFromIso(iso);
+            const inMonth = d.getMonth() === month;
+            const n = byDay.get(iso) || 0;
+            weekCount += n;
+            return `<div class="py-1.5 rounded-md ${n ? 'bg-emerald-600 text-white font-black' : inMonth ? 'text-slate-800 font-bold' : 'text-slate-300 font-semibold'}">${d.getDate()}</div>`;
+          }).join('');
+          const selected = mon === weekMonday;
+          return `<button type="button" data-week="${mon}" onclick="historySelectWeek(this.dataset.week)"
+              class="w-full grid grid-cols-8 gap-1 text-center text-xs rounded-lg p-1 border-2 transition cursor-pointer ${
+                selected ? 'border-haul-amber bg-amber-50' : 'border-transparent hover:border-slate-300 hover:bg-slate-50'
+              }">${cells}<div class="py-1.5 font-black ${weekCount ? 'text-emerald-800' : 'text-slate-300'}">${weekCount || '–'}</div></button>`;
+        })
+        .join('');
+      document.getElementById('history-calendar').innerHTML = header + rows;
+
+      const detail = document.getElementById('history-week-detail');
+      if (!weekMonday) {
+        detail.innerHTML = `<p class="text-xs font-semibold text-slate-500 text-center">Green days have completed loads. Tap a week to see them.</p>`;
+        return;
+      }
+      const weekEnd = addDaysIso(weekMonday, 6);
+      const weekLoads = loads
+        .filter(l => l.date >= weekMonday && l.date <= weekEnd)
+        .sort((a, b) => a.date.localeCompare(b.date) || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
+      if (!weekLoads.length) {
+        detail.innerHTML = `<p class="text-sm font-bold text-slate-500 text-center py-4">No completed loads the week of ${escapeHtml(weekRangeLabel(weekMonday))}.</p>`;
+        return;
+      }
+      const pay = sumLoadPay(weekLoads, appState.loads);
+      const runs = countDistinctTrailerLoads(weekLoads);
+      const miles = Math.round(trailerMiles(weekLoads));
+      detail.innerHTML = `
+        <div class="border border-slate-200 rounded-2xl overflow-hidden">
+          <div class="bg-slate-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
+            <span class="font-black text-slate-900">Week of ${escapeHtml(weekRangeLabel(weekMonday))}</span>
+            <span class="text-xs font-bold text-slate-600">${runs} run${runs === 1 ? '' : 's'} &bull; ${miles} mi &bull; <span class="text-emerald-800 font-black text-sm">$${pay.toFixed(2)}</span></span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-extrabold">
+                <tr><th class="py-2 px-3">Date</th><th class="py-2 px-3">Move #</th><th class="py-2 px-3">Farm &rarr; Drop-Off</th><th class="py-2 px-3 text-right">Miles</th><th class="py-2 px-3 text-right">Pay</th><th class="py-2 px-3">Status</th></tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200">
+                ${weekLoads
+                  .map(
+                    l => `<tr>
+                  <td class="py-2 px-3 font-bold">${escapeHtml(formatDisplayDate(l.date))}</td>
+                  <td class="py-2 px-3 font-extrabold">#${escapeHtml(l.moveNumber)} ${l.splitTag ? `(${escapeHtml(l.splitTag)})` : ''}</td>
+                  <td class="py-2 px-3">${escapeHtml(l.pickupFarm)} &rarr; ${escapeHtml(l.destination)}</td>
+                  <td class="py-2 px-3 text-right">${escapeHtml(l.miles)} mi</td>
+                  <td class="py-2 px-3 text-right font-extrabold text-emerald-800">${loadPayLabel(l, appState.loads)}</td>
+                  <td class="py-2 px-3"><span class="text-[10px] font-black px-2 py-0.5 rounded-full ${l.paidAt ? 'bg-slate-200 text-slate-700' : 'bg-amber-100 text-amber-900'}">${l.paidAt ? 'Paid' : 'Unpaid'}</span></td>
+                </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    Object.assign(window, { openDriverHistory, closeDriverHistory, historyShiftMonth, historySelectWeek });
 
     // ---------------------------------------------------------------------------
     // One driver's week (Mon-Sun): shown when a driver card is selected
@@ -4380,6 +4709,85 @@
       outOfStateLabel
     } = window.__modMath;
 
+    // ---------------------------------------------------------------------------
+    // Shared farm notes
+    // ---------------------------------------------------------------------------
+    const noteKey = farm => String(farm || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    let farmNoteEditing = '';
+
+    function farmNoteHtml(farmName) {
+      const key = noteKey(farmName);
+      if (!key) return '';
+      const { appState: st } = window.__modStore;
+      const n = st.farmNotes?.[key];
+      const farmAttr = escapeHtml(farmName);
+      if (!n || !n.note) {
+        return `<button type="button" data-farm="${farmAttr}" onclick="openFarmNoteModal(this.dataset.farm)" class="mt-1.5 inline-flex items-center gap-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-extrabold px-3 py-1.5 rounded-lg cursor-pointer">&#128221; Add Farm Note</button>`;
+      }
+      const when = n.updatedAt ? new Date(n.updatedAt).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' }) : '';
+      return `
+        <div class="mt-2 bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-black uppercase text-amber-900">&#128221; Farm Note</span>
+            <button type="button" data-farm="${farmAttr}" onclick="openFarmNoteModal(this.dataset.farm)" class="text-xs font-extrabold text-amber-900 underline cursor-pointer">Edit / Delete</button>
+          </div>
+          <div class="text-sm text-slate-900 whitespace-pre-wrap">${escapeHtml(n.note)}</div>
+          <div class="text-[10px] font-semibold text-slate-500">${n.updatedByName ? `By ${escapeHtml(n.updatedByName)}` : ''}${when ? ` &bull; ${escapeHtml(when)}` : ''}</div>
+        </div>`;
+    }
+
+    function openFarmNoteModal(farmName) {
+      const { appState: st } = window.__modStore;
+      farmNoteEditing = String(farmName || '');
+      const existing = st.farmNotes?.[noteKey(farmNoteEditing)];
+      document.getElementById('farm-note-title').textContent = `Farm Note: ${farmNoteEditing}`;
+      document.getElementById('farm-note-text').value = existing?.note || '';
+      document.getElementById('farm-note-delete-btn').classList.toggle('hidden', !existing);
+      document.getElementById('farm-note-modal').classList.remove('hidden');
+      document.getElementById('farm-note-text').focus();
+    }
+
+    function closeFarmNoteModal() {
+      document.getElementById('farm-note-modal').classList.add('hidden');
+    }
+
+    function rerenderAfterNote() {
+      if (uiState.session.role === 'driver') renderDriverPrivatePortal();
+      else window.__modDispatcher?.renderDispatcherDashboard?.();
+    }
+
+    async function saveFarmNoteFromModal() {
+      const text = document.getElementById('farm-note-text').value.trim();
+      if (!text) {
+        await deleteFarmNoteFromModal();
+        return;
+      }
+      const me = appState.drivers.find(d => d.id === uiState.session.driverId);
+      const byName = uiState.session.role === 'driver' ? me?.name || 'Driver' : 'Dispatch';
+      const { error } = await window.__modStore.saveFarmNote(farmNoteEditing, text, byName);
+      if (error) {
+        window.__modMath.showToast(`Note not saved: ${error.message || 'unknown error'}`, 'error');
+        return;
+      }
+      closeFarmNoteModal();
+      rerenderAfterNote();
+      window.__modMath.showToast('Farm note saved. Every driver going here will see it.', 'success');
+    }
+
+    async function deleteFarmNoteFromModal() {
+      const { error } = await window.__modStore.deleteFarmNote(farmNoteEditing);
+      if (error) {
+        window.__modMath.showToast(`Note not deleted: ${error.message || 'unknown error'}`, 'error');
+        return;
+      }
+      closeFarmNoteModal();
+      rerenderAfterNote();
+      window.__modMath.showToast('Farm note deleted.', 'info');
+    }
+
+    Object.assign(window, { openFarmNoteModal, closeFarmNoteModal, saveFarmNoteFromModal, deleteFarmNoteFromModal });
+    window.__farmNoteHtml = farmNoteHtml;
+
     // Red box listing the days a driver goes out of state
     function outOfStateBoxHtml(loads, title) {
       const trips = [];
@@ -4532,6 +4940,7 @@
                 <a href="https://www.google.com/maps/search/?api=1&query=${pickupMapQuery}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 bg-blue-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg">Navigate to Farm</a>
                 ${telDigits ? `<a href="tel:${escapeHtml(telDigits)}" class="inline-flex items-center gap-1 bg-slate-200 text-slate-900 text-xs font-bold px-3 py-1.5 rounded-lg">Call Farmer</a>` : ''}
               </div>
+              ${farmNoteHtml(load.pickupFarm)}
             </div>
 
             <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
@@ -5320,7 +5729,7 @@
       const groupIds = new Set(group.map(l => l.id));
 
       let warning = '';
-      if (newDriverId !== OVERFLOW) {
+      if (newDriverId !== OVERFLOW && !target.completed) {
         await prepareTurnaroundTimes(group);
         const drv = findDriver(newDriverId);
         const others = appState.loads.filter(l => l.driverId === newDriverId && !groupIds.has(l.id));
@@ -5333,7 +5742,11 @@
       });
       renderDispatcherDashboard();
       if (await saveLoads(group)) {
-        showToast(warning ? `Assigned, but heads up: ${warning}.` : 'Driver assignment updated.', warning ? 'error' : 'info');
+        const movedTo = target.completed ? findDriver(newDriverId)?.name : '';
+        showToast(
+          warning ? `Assigned, but heads up: ${warning}.` : movedTo ? `Completed load moved to ${movedTo}'s pay.` : 'Driver assignment updated.',
+          warning ? 'error' : 'info'
+        );
       }
     }
 
@@ -5392,14 +5805,14 @@
 
     function requestClearWeekVerification() {
       if (!requireDispatcher()) return;
-      const toDelete = appState.loads.filter(l => !(l.completed && !l.paidAt));
+      const toDelete = appState.loads.filter(l => !l.completed);
       const kept = appState.loads.length - toDelete.length;
       openConfirmModal({
         action: { type: 'CLEAR_WEEK' },
         title: 'Clear Weekly Schedule?',
         summary:
-          `This permanently deletes ${toDelete.length} load${toDelete.length === 1 ? '' : 's'} (open loads and loads already marked paid).` +
-          (kept ? ` ${kept} completed load${kept === 1 ? '' : 's'} not yet paid will stay in Payroll.` : ''),
+          `This permanently deletes ${toDelete.length} open load${toDelete.length === 1 ? '' : 's'} (not completed).` +
+          (kept ? ` ${kept} completed load${kept === 1 ? '' : 's'} stay saved in each driver's Load History.` : ''),
         confirmLabel: 'Yes, Permanently Delete',
         needsPin: true
       });
@@ -5505,7 +5918,7 @@
         if (!(await confirmDeletePin())) return;
         closeTwoStepDeleteModal();
         await snapshotWeekStats(appState.loads);
-        const toDelete = appState.loads.filter(l => !(l.completed && !l.paidAt));
+        const toDelete = appState.loads.filter(l => !l.completed);
         const ids = new Set(toDelete.map(l => l.id));
         appState.loads = appState.loads.filter(l => !ids.has(l.id));
         renderDispatcherDashboard();
