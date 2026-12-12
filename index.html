@@ -126,6 +126,13 @@
         </button>
         <button
           type="button"
+          onclick="openPayAnalytics()"
+          class="bg-white/10 hover:bg-white/20 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm border border-white/15 transition cursor-pointer"
+        >
+          &#128202; Pay Analytics
+        </button>
+        <button
+          type="button"
           onclick="openSettingsModal()"
           class="bg-white/10 hover:bg-white/20 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm border border-white/15 transition cursor-pointer"
         >
@@ -1006,6 +1013,36 @@
     </div>
   </div>
 
+  <!-- Pay Analytics (dispatchers only) -->
+  <div id="pay-analytics-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between">
+        <div>
+          <h3 class="font-extrabold text-lg">&#128202; Pay Analytics</h3>
+          <p class="text-xs text-slate-300">Dispatchers only. Full load pay, what each driver made, and what the company keeps.</p>
+        </div>
+        <button type="button" onclick="closePayAnalytics()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <div class="p-4 overflow-y-auto space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 text-xs font-extrabold">
+            <button type="button" id="analytics-mode-week" onclick="analyticsSetMode('week')" class="px-3 py-1.5 rounded-lg cursor-pointer">Week</button>
+            <button type="button" id="analytics-mode-month" onclick="analyticsSetMode('month')" class="px-3 py-1.5 rounded-lg cursor-pointer">Month</button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="analyticsShift(-1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-extrabold text-sm cursor-pointer">&larr;</button>
+            <span id="analytics-range-label" class="font-black text-slate-900 text-sm min-w-[9rem] text-center"></span>
+            <button type="button" onclick="analyticsShift(1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-extrabold text-sm cursor-pointer">&rarr;</button>
+            <button type="button" onclick="analyticsShift(0)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-extrabold text-xs cursor-pointer">Now</button>
+          </div>
+        </div>
+        <div id="analytics-summary" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+        <div id="analytics-table" class="overflow-x-auto"></div>
+        <p class="text-[11px] font-semibold text-slate-500">Counts completed loads by load date. Hourly drivers' wages aren't in the app, so their "company keeps" shows the full load pay before wages.</p>
+      </div>
+    </div>
+  </div>
+
   <!-- Driver Load History (calendar) -->
   <div id="driver-history-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 no-print">
     <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
@@ -1194,6 +1231,29 @@
       return owner && owner.id !== load.id ? 0 : Number(load.pay) || 0;
     }
 
+    // How a driver is paid: 'hidden' (hourly, no pay shown), 'percent' (% of the load),
+    // 'deduction' (load pay minus a company $ amount per load).
+    export const PAY_TYPE_LABELS = {
+      hidden: 'Hourly / pay hidden',
+      percent: '% of load',
+      deduction: 'Load minus company $'
+    };
+    export function driverPaysShown(driver) {
+      return Boolean(driver) && (driver.payType === 'percent' || driver.payType === 'deduction');
+    }
+    // What the driver makes on one load (null when their pay is hidden).
+    export function driverPayForLoad(load, driver, allLoads) {
+      if (!driverPaysShown(driver)) return null;
+      const p = effectiveLoadPay(load, allLoads);
+      const v = Number(driver.payValue) || 0;
+      if (driver.payType === 'percent') return Number(((p * v) / 100).toFixed(2));
+      return p <= 0 ? 0 : Math.max(Number((p - v).toFixed(2)), 0);
+    }
+    export function sumDriverPay(loads, driver, allLoads) {
+      if (!driverPaysShown(driver)) return null;
+      return (loads || []).reduce((s, l) => s + (driverPayForLoad(l, driver, allLoads || loads) || 0), 0);
+    }
+
     export function sumLoadPay(loads, allLoads) {
       return (loads || []).reduce((s, l) => s + effectiveLoadPay(l, allLoads || loads), 0);
     }
@@ -1314,6 +1374,10 @@
     }
 
     window.__modMath = {
+      PAY_TYPE_LABELS,
+      driverPaysShown,
+      driverPayForLoad,
+      sumDriverPay,
       cullInfo,
       DAY_NAMES,
       WASHOUT_MINUTES,
@@ -1541,7 +1605,9 @@
         email: drv.email || '',
         days_off: Array.isArray(drv.daysOff) ? drv.daysOff : [],
         avoid_night: Boolean(drv.avoidNight),
-        cutoff_time: drv.cutoffTime || ''
+        cutoff_time: drv.cutoffTime || '',
+        pay_type: ['percent', 'deduction'].includes(drv.payType) ? drv.payType : 'hidden',
+        pay_value: Number(drv.payValue) || 0
       };
     }
 
@@ -1554,7 +1620,9 @@
         email: row.email || '',
         daysOff: Array.isArray(row.days_off) ? row.days_off : [],
         avoidNight: Boolean(row.avoid_night),
-        cutoffTime: row.cutoff_time || ''
+        cutoffTime: row.cutoff_time || '',
+        payType: row.pay_type || 'hidden',
+        payValue: Number(row.pay_value) || 0
       };
     }
 
@@ -1708,17 +1776,19 @@
       const seq = ++fetchSeq;
 
       try {
-        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes] = await Promise.all([
-          supabase.from('companies').select('id, name, pay_mode, rates').eq('id', companyId).maybeSingle(),
+        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes] = await Promise.all([
+          supabase.from('companies').select('id, name').eq('id', companyId).maybeSingle(),
           // The PIN column is never requested
           supabase
             .from('drivers')
-            .select('id, company_id, name, phone, email, days_off, avoid_night, cutoff_time, created_at')
+            .select('id, company_id, name, phone, email, days_off, avoid_night, cutoff_time, pay_type, pay_value, created_at')
             .eq('company_id', companyId)
             .order('created_at', { ascending: true }),
           // Everything not yet paid, plus paid loads from the last 8 weeks. Older paid
           // loads stay in the database and load only when someone opens history.
-          fetchAllRows(() =>
+          !isStaff()
+            ? supabase.rpc('driver_portal_loads')
+            : fetchAllRows(() =>
             supabase
               .from('loads')
               .select('*')
@@ -1741,7 +1811,8 @@
                 .gte('week_start', new Date(Date.now() - 1000 * 60 * 60 * 24 * 7 * 8).toISOString().slice(0, 10))
             : Promise.resolve({ data: [], error: null }),
           // Farm notes are shared by everyone in the company, drivers included
-          supabase.from('farm_notes').select('farm_key, farm_name, note, updated_by_name, updated_at').eq('company_id', companyId)
+          supabase.from('farm_notes').select('farm_key, farm_name, note, updated_by_name, updated_at').eq('company_id', companyId),
+          isStaff() ? supabase.rpc('get_company_pay_settings') : Promise.resolve({ data: null, error: null })
         ]);
 
         if (compRes.error) throw compRes.error;
@@ -1753,12 +1824,22 @@
 
         if (compRes.data) {
           appState.companyName = compRes.data.name || appState.companyName;
-          appState.payMode = compRes.data.pay_mode || 'mile';
-          appState.rates = { ...DEFAULT_RATES, ...(compRes.data.rates || {}) };
           updateCompanyBadgeUI();
         }
+        const paySet = Array.isArray(paySetRes?.data) ? paySetRes.data[0] : paySetRes?.data;
+        if (paySet) {
+          appState.payMode = paySet.pay_mode || 'mile';
+          appState.rates = { ...DEFAULT_RATES, ...(paySet.rates || {}) };
+        }
         appState.drivers = (drvRes.data || []).map(mapDbRowToDriver);
-        appState.loads = mergeWithArchive((loadRes.data || []).map(mapDbRowToLoad));
+        appState.loads = isStaff()
+          ? mergeWithArchive((loadRes.data || []).map(mapDbRowToLoad))
+          : (loadRes.data || []).map(row => ({
+              ...mapDbRowToLoad(row),
+              pay: 0, // drivers never receive the load's pay
+              driverPay: row.driver_pay === null || row.driver_pay === undefined ? null : Number(row.driver_pay),
+              payHidden: Boolean(row.pay_hidden)
+            }));
 
         if (!rateRes.error && Array.isArray(rateRes.data)) {
           const rateMap = {};
@@ -2004,6 +2085,7 @@
         .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_pay_rates', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_locations', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_notes', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_load_pings', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .subscribe(status => {
           if (status === 'SUBSCRIBED') updateSyncIndicator('Live Synced', 'bg-emerald-400');
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') updateSyncIndicator('Live Updates Paused', 'bg-amber-400');
@@ -4404,6 +4486,11 @@
         if (drvCompleted.length === 0) return;
         const totalPay = sumLoadPay(drvCompleted, appState.loads);
         const trailerRuns = countDistinctTrailerLoads(drvCompleted);
+        const M = window.__modMath;
+        const paysShown = M.driverPaysShown(drv);
+        const driverTotal = paysShown ? M.sumDriverPay(drvCompleted, drv, appState.loads) : null;
+        const payHow =
+          drv.payType === 'percent' ? `${drv.payValue}% of load` : drv.payType === 'deduction' ? `load minus $${drv.payValue}` : 'hourly';
 
         const block = document.createElement('div');
         block.className = 'border border-slate-200 rounded-2xl overflow-hidden';
@@ -4414,7 +4501,18 @@
               <span class="text-xs font-bold text-slate-600 ml-2">(${trailerRuns} completed run${trailerRuns === 1 ? '' : 's'})</span>
             </div>
             <div class="flex items-center gap-3">
-              <span class="font-black text-lg text-emerald-800">$${totalPay.toFixed(2)}</span>
+              <span class="text-right leading-tight no-print">
+                <span class="block text-[10px] font-extrabold uppercase text-slate-500">Loads paid</span>
+                <span class="font-bold text-sm text-slate-700">$${totalPay.toFixed(2)}</span>
+              </span>
+              ${
+                paysShown
+                  ? `<span class="text-right leading-tight">
+                      <span class="block text-[10px] font-extrabold uppercase text-slate-500">Driver pay <span class="no-print">(${escapeHtml(payHow)})</span></span>
+                      <span class="font-black text-lg text-emerald-800">$${driverTotal.toFixed(2)}</span>
+                    </span>`
+                  : `<span class="text-xs font-extrabold text-slate-600 bg-white border border-slate-300 rounded-lg px-2 py-1">Hourly</span>`
+              }
               <button
                 type="button"
                 data-id="${escapeHtml(drv.id)}"
@@ -4433,7 +4531,8 @@
                   <th class="py-2 px-3">Move #</th>
                   <th class="py-2 px-3">Pickup Farm &rarr; Drop-Off</th>
                   <th class="py-2 px-3 text-right">Miles</th>
-                  <th class="py-2 px-3 text-right">Pay</th>
+                  <th class="py-2 px-3 text-right no-print">Load Pay</th>
+                  <th class="py-2 px-3 text-right ${paysShown ? '' : 'no-print'}">${paysShown ? 'Driver Pay' : 'Driver Pay'}</th>
                   <th class="py-2 px-3 no-print">Fix</th>
                 </tr>
               </thead>
@@ -4446,7 +4545,10 @@
                     <td class="py-2 px-3 font-extrabold">#${escapeHtml(l.moveNumber)} ${l.splitTag ? `(${escapeHtml(l.splitTag)})` : ''}</td>
                     <td class="py-2 px-3">${escapeHtml(l.pickupFarm)} &rarr; ${escapeHtml(l.destination)}</td>
                     <td class="py-2 px-3 text-right">${escapeHtml(l.miles)} mi</td>
-                    <td class="py-2 px-3 text-right font-extrabold text-emerald-800">${loadPayLabel(l, appState.loads)}</td>
+                    <td class="py-2 px-3 text-right font-bold text-slate-700 no-print">${loadPayLabel(l, appState.loads)}</td>
+                    <td class="py-2 px-3 text-right font-extrabold text-emerald-800 ${paysShown ? '' : 'no-print'}">${
+                      paysShown ? `$${M.driverPayForLoad(l, drv, appState.loads).toFixed(2)}` : '<span class="text-slate-400 font-bold">hourly</span>'
+                    }</td>
                     <td class="py-2 px-3 no-print">
                       <div class="flex flex-wrap items-center gap-1">
                         <button type="button" data-id="${escapeHtml(l.id)}" onclick="openLoadModal(this.dataset.id)" title="Change the pay (or anything else) on this load" class="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-bold cursor-pointer">Edit Pay</button>
@@ -4639,6 +4741,135 @@
     }
 
     Object.assign(window, { openDriverHistory, closeDriverHistory, historyShiftMonth, historySelectWeek });
+
+    // ---------------------------------------------------------------------------
+    // Pay Analytics (dispatchers only)
+    // ---------------------------------------------------------------------------
+    const analyticsState = { mode: 'week', anchor: null, fetched: false };
+
+    function analyticsRange() {
+      const anchor = analyticsState.anchor || isoFromDate(new Date());
+      if (analyticsState.mode === 'month') {
+        const d = dateFromIso(anchor);
+        const start = isoFromDate(new Date(d.getFullYear(), d.getMonth(), 1));
+        const end = isoFromDate(new Date(d.getFullYear(), d.getMonth() + 1, 0));
+        return { start, end, label: d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) };
+      }
+      const start = mondayOfIso(anchor);
+      return { start, end: addDaysIso(start, 6), label: weekRangeLabel(start) };
+    }
+
+    function openPayAnalytics() {
+      if (!window.__modStore.isStaff() || uiState.session.role !== 'dispatcher') return;
+      analyticsState.anchor = isoFromDate(new Date());
+      document.getElementById('pay-analytics-modal')?.classList.remove('hidden');
+      renderPayAnalytics();
+      if (!analyticsState.fetched) {
+        // older paid loads aren't on the board; pull them in once for the numbers
+        window.__modStore.fetchLoadHistory().then(ok => {
+          if (ok) analyticsState.fetched = true;
+          renderPayAnalytics();
+        });
+      }
+    }
+    function closePayAnalytics() {
+      document.getElementById('pay-analytics-modal')?.classList.add('hidden');
+    }
+    function analyticsSetMode(mode) {
+      analyticsState.mode = mode;
+      renderPayAnalytics();
+    }
+    function analyticsShift(delta) {
+      if (delta === 0) {
+        analyticsState.anchor = isoFromDate(new Date());
+      } else if (analyticsState.mode === 'month') {
+        const d = dateFromIso(analyticsState.anchor);
+        analyticsState.anchor = isoFromDate(new Date(d.getFullYear(), d.getMonth() + delta, 1));
+      } else {
+        analyticsState.anchor = addDaysIso(analyticsState.anchor, 7 * delta);
+      }
+      renderPayAnalytics();
+    }
+
+    function renderPayAnalytics() {
+      const M = window.__modMath;
+      const { start, end, label } = analyticsRange();
+      document.getElementById('analytics-range-label').textContent = label;
+      ['week', 'month'].forEach(m => {
+        const b = document.getElementById(`analytics-mode-${m}`);
+        if (b) b.className = `px-3 py-1.5 rounded-lg cursor-pointer ${analyticsState.mode === m ? 'bg-haul-amber text-slate-950' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
+      });
+
+      const inRange = appState.loads.filter(l => l.completed && l.date && l.date >= start && l.date <= end);
+      const money = n => `$${(Number(n) || 0).toFixed(2)}`;
+      const rows = appState.drivers
+        .map(drv => {
+          const ls = inRange.filter(l => l.driverId === drv.id);
+          const loadPay = sumLoadPay(ls, appState.loads);
+          const shown = M.driverPaysShown(drv);
+          const drvPay = shown ? M.sumDriverPay(ls, drv, appState.loads) : null;
+          return {
+            drv,
+            runs: countDistinctTrailerLoads(ls),
+            miles: Math.round(trailerMiles(ls)),
+            loadPay,
+            drvPay,
+            keeps: shown ? loadPay - drvPay : loadPay,
+            how: drv.payType === 'percent' ? `${drv.payValue}%` : drv.payType === 'deduction' ? `minus $${drv.payValue}` : 'Hourly'
+          };
+        })
+        .filter(r => r.runs > 0);
+      const unassigned = inRange.filter(l => !appState.drivers.some(d => d.id === l.driverId));
+
+      const tot = rows.reduce(
+        (t, r) => ({ runs: t.runs + r.runs, miles: t.miles + r.miles, loadPay: t.loadPay + r.loadPay, drvPay: t.drvPay + (r.drvPay || 0), keeps: t.keeps + r.keeps }),
+        { runs: 0, miles: 0, loadPay: 0, drvPay: 0, keeps: 0 }
+      );
+      const tile = (k, v, cls = 'text-slate-900') =>
+        `<div class="bg-slate-50 border border-slate-200 rounded-xl p-3"><div class="text-[10px] font-extrabold uppercase text-slate-500">${k}</div><div class="text-lg font-black ${cls}">${v}</div></div>`;
+      document.getElementById('analytics-summary').innerHTML =
+        tile('Completed runs', tot.runs) +
+        tile('Total load pay', money(tot.loadPay)) +
+        tile('Paid to drivers*', money(tot.drvPay), 'text-emerald-800') +
+        tile('Company keeps*', money(tot.keeps), 'text-haul-navy');
+
+      if (!rows.length) {
+        document.getElementById('analytics-table').innerHTML = `<p class="text-sm font-bold text-slate-500 text-center py-6">No completed loads in ${escapeHtml(label)}.</p>`;
+        return;
+      }
+      document.getElementById('analytics-table').innerHTML = `
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-extrabold">
+            <tr><th class="py-2 px-3">Driver</th><th class="py-2 px-3">Paid By</th><th class="py-2 px-3 text-right">Runs</th><th class="py-2 px-3 text-right">Miles</th><th class="py-2 px-3 text-right">Load Pay</th><th class="py-2 px-3 text-right">Driver Pay</th><th class="py-2 px-3 text-right">Company Keeps</th></tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            ${rows
+              .map(
+                r => `<tr>
+              <td class="py-2 px-3 font-extrabold text-slate-900">${escapeHtml(r.drv.name)}</td>
+              <td class="py-2 px-3 font-bold text-slate-600">${escapeHtml(r.how)}</td>
+              <td class="py-2 px-3 text-right">${r.runs}</td>
+              <td class="py-2 px-3 text-right">${r.miles}</td>
+              <td class="py-2 px-3 text-right font-bold">${money(r.loadPay)}</td>
+              <td class="py-2 px-3 text-right font-extrabold text-emerald-800">${r.drvPay === null ? '<span class="text-slate-400">hourly</span>' : money(r.drvPay)}</td>
+              <td class="py-2 px-3 text-right font-extrabold text-haul-navy">${money(r.keeps)}${r.drvPay === null ? '<span class="text-slate-400 font-bold"> before wages</span>' : ''}</td>
+            </tr>`
+              )
+              .join('')}
+            <tr class="bg-slate-50 font-black">
+              <td class="py-2 px-3" colspan="2">Total</td>
+              <td class="py-2 px-3 text-right">${tot.runs}</td>
+              <td class="py-2 px-3 text-right">${tot.miles}</td>
+              <td class="py-2 px-3 text-right">${money(tot.loadPay)}</td>
+              <td class="py-2 px-3 text-right text-emerald-800">${money(tot.drvPay)}</td>
+              <td class="py-2 px-3 text-right text-haul-navy">${money(tot.keeps)}</td>
+            </tr>
+          </tbody>
+        </table>
+        ${unassigned.length ? `<p class="mt-2 text-xs font-bold text-amber-800">${unassigned.length} completed load(s) in this period have no driver on the roster and aren't counted.</p>` : ''}`;
+    }
+
+    Object.assign(window, { openPayAnalytics, closePayAnalytics, analyticsSetMode, analyticsShift });
 
     // ---------------------------------------------------------------------------
     // One driver's week (Mon-Sun): shown when a driver card is selected
@@ -5080,9 +5311,12 @@
         .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
 
       const trailerCount = countDistinctTrailerLoads(myLoads);
-      const totalPay = sumLoadPay(myLoads, appState.loads);
+      // Drivers only ever see their own pay (and none at all when their pay is hidden, e.g. hourly)
+      const payShown = myLoads.length > 0 && myLoads.every(l => !l.payHidden && l.driverPay !== null);
+      const myPay = myLoads.reduce((sum, l) => sum + (Number(l.driverPay) || 0), 0);
       if (statsEl) {
-        statsEl.textContent = `${trailerCount} assigned run${trailerCount === 1 ? '' : 's'} • $${totalPay.toFixed(2)} est. pay`;
+        statsEl.textContent =
+          `${trailerCount} assigned run${trailerCount === 1 ? '' : 's'}` + (payShown ? ` • $${myPay.toFixed(2)} your est. pay` : '');
       }
 
       listEl.innerHTML = '';
@@ -5139,7 +5373,11 @@
                   : ''
               }
             </div>
-            <span class="font-black text-lg text-emerald-800">${loadPayLabel(load, appState.loads)}</span>
+            ${
+              !load.payHidden && load.driverPay !== null && load.driverPay !== undefined
+                ? `<span class="text-right leading-tight"><span class="block text-[10px] font-extrabold uppercase text-slate-500">Your pay</span><span class="font-black text-lg text-emerald-800">$${Number(load.driverPay).toFixed(2)}</span></span>`
+                : ''
+            }
           </div>
 
           <div class="space-y-3 text-sm">
@@ -6644,6 +6882,28 @@
               <input type="time" data-id="${id}" value="${escapeHtml(drv.cutoffTime || '')}" onchange="updateDriverCutoff(this.dataset.id, this.value)" class="rounded-lg border border-slate-300 px-2 py-1 font-bold" />
             </div>
           </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-100">
+            <span class="font-extrabold text-slate-700">&#128176; How they're paid:</span>
+            <select data-id="${id}" onchange="updateDriverPay(this.dataset.id, this.value, null)" class="rounded-lg border border-slate-300 bg-white px-2 py-1 font-bold">
+              <option value="hidden" ${drv.payType === 'percent' || drv.payType === 'deduction' ? '' : 'selected'}>Hourly (pay hidden from driver)</option>
+              <option value="percent" ${drv.payType === 'percent' ? 'selected' : ''}>% of each load</option>
+              <option value="deduction" ${drv.payType === 'deduction' ? 'selected' : ''}>Load pay minus company $ per load</option>
+            </select>
+            ${
+              drv.payType === 'percent' || drv.payType === 'deduction'
+                ? `<span class="inline-flex items-center gap-1 font-bold text-slate-700">
+                    ${drv.payType === 'deduction' ? '$' : ''}<input type="number" min="0" step="${drv.payType === 'percent' ? '1' : '1'}" data-id="${id}" value="${escapeHtml(drv.payValue || 0)}" onchange="updateDriverPay(this.dataset.id, null, this.value)" class="w-20 rounded-lg border border-slate-300 px-2 py-1 font-bold" />${drv.payType === 'percent' ? '%' : ' to company'}
+                  </span>`
+                : ''
+            }
+            <span class="w-full text-[11px] font-semibold ${drv.payType === 'percent' || drv.payType === 'deduction' ? 'text-emerald-700' : 'text-slate-500'}">${
+              drv.payType === 'percent'
+                ? `Driver sees ${escapeHtml(drv.payValue || 0)}% of each load as their pay. They never see the load's full pay.`
+                : drv.payType === 'deduction'
+                ? `Driver sees each load's pay minus $${escapeHtml(drv.payValue || 0)} for the company. They never see the full amount.`
+                : 'Driver sees no pay at all. Only dispatchers see what loads pay.'
+            }</span>
+          </div>
         `;
         container.appendChild(card);
       });
@@ -6667,7 +6927,9 @@
         email,
         daysOff: [],
         avoidNight: document.getElementById('new-driver-avoid-night').checked,
-        cutoffTime: val('new-driver-cutoff')
+        cutoffTime: val('new-driver-cutoff'),
+        payType: 'hidden',
+        payValue: 0
       };
       appState.drivers.push(drv);
 
@@ -6693,6 +6955,29 @@
       if (!drv) return;
       drv.avoidNight = Boolean(checked);
       await saveDrivers([drv]);
+    }
+
+    async function updateDriverPay(driverId, payType, payValue) {
+      if (!requireDispatcher()) return;
+      const drv = findDriver(driverId);
+      if (!drv) return;
+      if (payType !== null) {
+        drv.payType = payType;
+        if (payType === 'percent' && !(Number(drv.payValue) > 0 && Number(drv.payValue) <= 100)) drv.payValue = 25;
+        if (payType === 'deduction' && !(Number(drv.payValue) > 0)) drv.payValue = 50;
+      }
+      if (payValue !== null) {
+        const v = Number(payValue);
+        if (!Number.isFinite(v) || v < 0 || (drv.payType === 'percent' && v > 100)) {
+          showToast(drv.payType === 'percent' ? 'Enter a percent from 0 to 100.' : 'Enter a dollar amount of 0 or more.', 'error');
+          renderRosterDriversList();
+          return;
+        }
+        drv.payValue = v;
+      }
+      renderRosterDriversList();
+      renderDispatcherDashboard();
+      if (await saveDrivers([drv])) showToast(`${drv.name}'s pay setting saved.`, 'success');
     }
 
     async function updateDriverCutoff(driverId, cutoffVal) {
@@ -6984,6 +7269,7 @@
       toggleDriverDayOff,
       toggleDriverNightRule,
       updateDriverCutoff,
+      updateDriverPay,
       copyDriverInviteLink,
       copyCompanyInviteLink,
       markLoadReviewed,
