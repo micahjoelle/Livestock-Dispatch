@@ -100,51 +100,36 @@
         </div>
       </div>
 
-      <!-- Dispatcher Toolbar (Visible when logged in as Dispatcher) -->
-      <div id="dispatcher-header-actions" class="hidden flex-wrap items-center gap-2">
-        <button
-          id="header-view-pdf-btn"
-          type="button"
-          onclick="toggleOriginalPdfViewer()"
-          class="hidden items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm shadow-sm transition cursor-pointer"
-        >
-          <span>View Original PDF</span>
-        </button>
-        <button
-          type="button"
-          onclick="openLoadModal()"
-          class="bg-haul-amber hover:bg-haul-amberHover text-white font-extrabold px-3.5 py-2 rounded-xl text-xs sm:text-sm shadow-sm transition cursor-pointer"
-        >
-          + Manual Load
-        </button>
-        <button
-          type="button"
-          onclick="openRosterModal()"
-          class="bg-white/10 hover:bg-white/20 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm border border-white/15 transition cursor-pointer"
-        >
-          Drivers &amp; Availability
-        </button>
-        <button
-          type="button"
-          onclick="openPayAnalytics()"
-          class="bg-white/10 hover:bg-white/20 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm border border-white/15 transition cursor-pointer"
-        >
-          &#128202; Pay Analytics
-        </button>
-        <button
-          type="button"
-          onclick="openSettingsModal()"
-          class="bg-white/10 hover:bg-white/20 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm border border-white/15 transition cursor-pointer"
-        >
-          Pay &amp; AI
-        </button>
-        <button
-          type="button"
-          onclick="logoutSession()"
-          class="bg-red-500/20 hover:bg-red-500/30 text-red-200 font-bold px-3 py-2 rounded-xl text-xs sm:text-sm border border-red-400/30 transition cursor-pointer"
-        >
-          Lock / Switch
-        </button>
+      <!-- Dispatcher Menu (Visible when logged in as Dispatcher) -->
+      <div id="dispatcher-header-actions" class="hidden items-center gap-2">
+        <div class="relative">
+          <button
+            type="button"
+            id="dispatcher-menu-btn"
+            onclick="toggleDispatcherMenu()"
+            aria-haspopup="true"
+            aria-expanded="false"
+            class="inline-flex items-center gap-2 bg-haul-amber hover:bg-haul-amberHover text-white font-extrabold px-4 py-2 rounded-xl text-sm shadow-sm transition cursor-pointer"
+          >
+            <span class="text-base leading-none">&#9776;</span> Menu
+            <span id="menu-overflow-dot" class="hidden bg-rose-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full"></span>
+          </button>
+          <div id="dispatcher-menu" class="hidden absolute right-0 mt-2 w-72 max-w-[90vw] bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-50 no-print">
+            <button type="button" id="header-view-pdf-btn" onclick="closeDispatcherMenu(); toggleOriginalPdfViewer()" class="hidden w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128196; View Original PDF</button>
+            <button type="button" onclick="closeDispatcherMenu(); openLoadModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#10133; Add Manual Load</button>
+            <button type="button" onclick="closeDispatcherMenu(); jumpToOverflowLoads()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">
+              &#9888; Unassigned / Overflow Loads
+              <span id="menu-overflow-count" class="ml-auto bg-slate-200 text-slate-700 text-[11px] font-black px-2 py-0.5 rounded-full">0</span>
+            </button>
+            <button type="button" onclick="closeDispatcherMenu(); jumpToPayroll()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128424; Driver Pay &amp; Print Pay Sheets</button>
+            <div class="my-1 border-t border-slate-200"></div>
+            <button type="button" onclick="closeDispatcherMenu(); openRosterModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128666; Drivers &amp; Availability</button>
+            <button type="button" onclick="closeDispatcherMenu(); openPayAnalytics()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128202; Pay Analytics</button>
+            <button type="button" onclick="closeDispatcherMenu(); openSettingsModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#9881; Pay &amp; AI Settings</button>
+            <div class="my-1 border-t border-slate-200"></div>
+            <button type="button" onclick="closeDispatcherMenu(); logoutSession()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-red-700 hover:bg-red-50 cursor-pointer">&#128274; Lock / Switch</button>
+          </div>
+        </div>
       </div>
 
       <!-- Driver Header Actions (Visible when logged in as Driver) -->
@@ -629,13 +614,20 @@
     </section>
 
     <!-- Completed Loads & Driver Payroll Settlement Section -->
-    <section id="payroll-print-sheet" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+    <section id="payroll-print-sheet" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
       <div class="bg-emerald-900 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 class="font-extrabold text-base sm:text-lg">Completed Loads &amp; Driver Payroll</h3>
           <p class="text-xs text-emerald-200">Loads drivers mark Completed appear here until you mark them paid.</p>
         </div>
         <div class="flex items-center gap-2 no-print">
+          <button
+            type="button"
+            onclick="closePayroll()"
+            class="text-xs font-bold bg-white/15 hover:bg-white/25 text-white px-3 py-2 rounded-xl border border-white/25 cursor-pointer"
+          >
+            Close
+          </button>
           <select
             id="payroll-driver-filter"
             onchange="renderCompletedPayrollSection()"
@@ -669,14 +661,24 @@
           <span class="font-extrabold text-sm sm:text-base">Unassigned / Overflow Loads</span>
           <span id="overflow-count-badge" class="bg-white text-rose-900 font-black text-xs px-2.5 py-0.5 rounded-full">0</span>
         </div>
-        <button
-          type="button"
-          onclick="toggleOverflowSection()"
-          id="overflow-toggle-btn"
-          class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1 rounded-lg cursor-pointer"
-        >
-          Collapse
-        </button>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            onclick="shareOverflowLoads()"
+            title="Send all unassigned loads to an outside driver"
+            class="text-xs font-extrabold bg-white text-rose-900 hover:bg-rose-100 px-3 py-1 rounded-lg cursor-pointer"
+          >
+            &#128228; Share All
+          </button>
+          <button
+            type="button"
+            onclick="toggleOverflowSection()"
+            id="overflow-toggle-btn"
+            class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1 rounded-lg cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
       </div>
       <div id="overflow-cards-grid" class="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
     </section>
@@ -1459,7 +1461,8 @@
       selectedDriverFilterId: 'ALL',
       selectedDayFilter: 'ALL',
       lastBatchCheck: null, // result of the last upload's count check
-      isOverflowCollapsed: false,
+      isOverflowCollapsed: true, // overflow section stays closed until opened from the menu
+      payrollOpen: false, // driver pay section stays closed until opened from the menu
       pendingDeleteAction: null,
       searchQuery: '',
       searchIncludePaid: false
@@ -2588,7 +2591,7 @@
           const headerPdfBtn = document.getElementById('header-view-pdf-btn');
           if (headerPdfBtn) {
             headerPdfBtn.classList.remove('hidden');
-            headerPdfBtn.classList.add('inline-flex');
+            headerPdfBtn.classList.add('flex');
           }
           const pdfFnLabel = document.getElementById('original-pdf-filename');
           if (pdfFnLabel) pdfFnLabel.textContent = `(${file.name})`;
@@ -4126,6 +4129,19 @@
 
       const overflowLoads = activeLoads().filter(l => !l.driverId || l.driverId === OVERFLOW);
 
+      const menuCount = document.getElementById('menu-overflow-count');
+      if (menuCount) {
+        menuCount.textContent = String(overflowLoads.length);
+        menuCount.className = `ml-auto text-[11px] font-black px-2 py-0.5 rounded-full ${
+          overflowLoads.length ? 'bg-rose-600 text-white' : 'bg-slate-200 text-slate-700'
+        }`;
+      }
+      const menuDot = document.getElementById('menu-overflow-dot');
+      if (menuDot) {
+        menuDot.textContent = String(overflowLoads.length);
+        menuDot.classList.toggle('hidden', overflowLoads.length === 0);
+      }
+
       const jumpBtn = document.getElementById('jump-to-overflow-btn');
       const jumpLabel = document.getElementById('jump-to-overflow-label');
       if (jumpBtn) {
@@ -4136,14 +4152,14 @@
         jumpLabel.textContent = `${overflowLoads.length} Unassigned Load${overflowLoads.length === 1 ? '' : 's'}`;
       }
 
-      if (overflowLoads.length === 0) {
+      if (overflowLoads.length === 0 || uiState.isOverflowCollapsed) {
         section.classList.add('hidden');
         return;
       }
 
       section.classList.remove('hidden');
       if (badge) badge.textContent = String(overflowLoads.length);
-      if (toggleBtn) toggleBtn.textContent = uiState.isOverflowCollapsed ? 'Expand' : 'Collapse';
+      if (toggleBtn) toggleBtn.textContent = 'Close';
 
       if (uiState.isOverflowCollapsed) {
         grid.classList.add('hidden');
@@ -4417,6 +4433,11 @@
             ${driverOptions}
           </select>
 
+          ${
+            isUnassigned && !load.completed
+              ? `<button type="button" data-id="${id}" onclick="shareOverflowLoads(this.dataset.id)" title="Send this load's details to a driver outside the company" class="w-full bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold px-2.5 py-1.5 rounded-lg cursor-pointer">&#128228; Share with Outside Driver</button>`
+              : ''
+          }
           <div class="flex flex-wrap items-center justify-between gap-1.5 text-xs">
             <button
               type="button"
@@ -4451,6 +4472,7 @@
     }
 
     export function renderCompletedPayrollSection() {
+      document.getElementById('payroll-print-sheet')?.classList.toggle('hidden', !uiState.payrollOpen);
       const container = document.getElementById('completed-payroll-container');
       const filterSelect = document.getElementById('payroll-driver-filter');
       if (!container) return;
@@ -5087,15 +5109,114 @@
     }
 
     export function jumpToOverflowLoads() {
-      if (uiState.isOverflowCollapsed) {
-        uiState.isOverflowCollapsed = false;
-        renderOverflowPool();
+      uiState.isOverflowCollapsed = false;
+      renderOverflowPool();
+      if (!document.querySelector('#overflow-cards-grid > *')) {
+        showToast('No unassigned loads right now.', 'info');
+        return;
       }
       const section = document.getElementById('overflow-pool-section');
       if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     Object.assign(window, { jumpToOverflowLoads });
+
+    // ---------------------------------------------------------------------------
+    // Top menu
+    // ---------------------------------------------------------------------------
+    function toggleDispatcherMenu(force) {
+      const menu = document.getElementById('dispatcher-menu');
+      const btn = document.getElementById('dispatcher-menu-btn');
+      if (!menu) return;
+      const open = typeof force === 'boolean' ? force : menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', !open);
+      btn?.setAttribute('aria-expanded', String(open));
+    }
+    function closeDispatcherMenu() {
+      toggleDispatcherMenu(false);
+    }
+    document.addEventListener('click', e => {
+      const menu = document.getElementById('dispatcher-menu');
+      if (!menu || menu.classList.contains('hidden')) return;
+      if (!e.target.closest('#dispatcher-menu') && !e.target.closest('#dispatcher-menu-btn')) closeDispatcherMenu();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeDispatcherMenu();
+    });
+
+    function jumpToPayroll() {
+      uiState.payrollOpen = true;
+      renderCompletedPayrollSection();
+      document.getElementById('payroll-print-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    function closePayroll() {
+      uiState.payrollOpen = false;
+      renderCompletedPayrollSection();
+    }
+
+    // ---------------------------------------------------------------------------
+    // Share unassigned loads with drivers outside the company (text or email).
+    // Only the load details go out: no pay, no internal notes, no driver names.
+    // ---------------------------------------------------------------------------
+    function loadShareText(l) {
+      const culls = window.__modMath.cullInfo(l);
+      const lines = [
+        `${l.moveNumber ? `Move #${l.moveNumber}` : 'Load'} - ${formatDisplayDate(l.date)}`,
+        `Pickup: ${l.pickupFarm || 'TBD'}${l.pickupTime ? ` at ${formatTime12Hr(l.pickupTime)}` : ''}`,
+        l.pickupAddress ? `Address: ${l.pickupAddress}` : '',
+        l.farmerPhone ? `Farmer phone: ${l.farmerPhone}` : '',
+        `Drop-off: ${l.destination || 'TBD'}${l.dropoffTime ? ` at ${formatTime12Hr(l.dropoffTime)}` : ''}`,
+        l.destinationAddress ? `Drop-off address: ${l.destinationAddress}` : '',
+        l.livestock ? `Livestock: ${l.livestock}` : '',
+        culls ? `CULLS ON THIS LOAD${culls.count ? `: ${culls.count}` : ''}` : '',
+        Number(l.miles) ? `Loaded miles: about ${Math.round(Number(l.miles))}` : '',
+        String(l.rawClipping || '').trim() ? `Original dispatch:\n${String(l.rawClipping).trim()}` : ''
+      ];
+      return lines.filter(Boolean).join('\n');
+    }
+
+    const isPhone = () =>
+      /Android|iPhone|iPod|Mobile|Windows Phone/i.test(navigator.userAgent || '') ||
+      (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1) ||
+      /iPad/.test(navigator.userAgent || '');
+
+    const showToast = (...a) => window.__modMath.showToast(...a);
+    // Opens the phone's texting app (sms:) or the computer's email program (mailto:)
+    const openShareLink = url => (window.__openShareLink ? window.__openShareLink(url) : (window.location.href = url));
+
+    async function shareOverflowLoads(loadId = null) {
+      const pool = appState.loads
+        .filter(l => !l.completed && !l.paidAt && (!l.driverId || l.driverId === OVERFLOW))
+        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
+      const picked = loadId ? pool.filter(l => l.id === loadId) : pool;
+      if (!picked.length) {
+        showToast('There are no unassigned loads to share.', 'info');
+        return;
+      }
+      const company = appState.companyName ? ` from ${appState.companyName}` : '';
+      const header = picked.length === 1 ? `Load available${company}:` : `${picked.length} loads available${company}:`;
+      const body = [header, ...picked.map(loadShareText)].join('\n\n') + '\n\nReply if you can take it.';
+
+      // Copy too, in case the texting/email app doesn't open or cuts a long message short
+      try {
+        await navigator.clipboard.writeText(body);
+      } catch {
+        /* clipboard not allowed: the app link below still carries the text */
+      }
+
+      if (isPhone()) {
+        openShareLink(`sms:?&body=${encodeURIComponent(body)}`);
+        showToast('Opening your texting app with the load details (also copied).', 'success');
+      } else {
+        const subject = picked.length === 1
+          ? `Load available: ${picked[0].moveNumber ? `Move #${picked[0].moveNumber}` : picked[0].pickupFarm || 'load'} ${formatDisplayDate(picked[0].date)}`
+          : `${picked.length} loads available`;
+        openShareLink(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body.replace(/\n/g, '\r\n'))}`);
+        showToast('Opening your email with the load details (also copied, so you can paste it anywhere).', 'success');
+      }
+    }
+
+    Object.assign(window, { toggleDispatcherMenu, closeDispatcherMenu, jumpToPayroll, closePayroll, shareOverflowLoads });
 
     export function toggleOverflowSection() {
       uiState.isOverflowCollapsed = !uiState.isOverflowCollapsed;
@@ -6459,6 +6580,8 @@
     // Header "Print Pay Sheet" prints whatever driver is picked in the dropdown;
     // a driver's own "Print" button picks that driver first.
     function printDriverPayrollSheet(driverId = null) {
+      uiState.payrollOpen = true; // the pay sheet has to be open to print
+      renderCompletedPayrollSection();
       const sel = document.getElementById('payroll-driver-filter');
       if (sel && driverId) {
         sel.value = driverId;
