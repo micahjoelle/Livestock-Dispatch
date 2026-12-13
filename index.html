@@ -43,6 +43,26 @@
       #week-print-sheet .print-week-grid > div { break-inside: avoid; }
     }
     #week-print-sheet { display: none; }
+    /* Menu panels (PDF viewer, Unassigned loads, Driver Pay) open as pop-up windows */
+    .panel-overlay {
+      position: fixed; inset: 0; z-index: 50; padding: 1rem;
+      background: rgba(2, 6, 23, 0.75); backdrop-filter: blur(4px);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .panel-overlay:has(> section.hidden) { display: none; }
+    .panel-overlay > section {
+      display: flex; flex-direction: column; width: 100%; max-width: 64rem;
+      max-height: 92vh; margin: 0 !important; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);
+    }
+    .panel-overlay > section.hidden { display: none; }
+    .panel-overlay > section > :first-child { flex-shrink: 0; }
+    .panel-overlay > section > :not(:first-child) { overflow-y: auto; min-height: 0; max-height: none; }
+    body:has(.panel-overlay > section:not(.hidden)) { overflow: hidden; }
+    @media print {
+      .panel-overlay { position: static !important; display: block !important; padding: 0 !important; background: none !important; backdrop-filter: none !important; }
+      .panel-overlay > section { max-height: none !important; box-shadow: none !important; }
+      .panel-overlay > section > :not(:first-child) { overflow: visible !important; }
+    }
     /* Header hides when scrolling down, comes back when scrolling up */
     #app-header { transition: transform 0.25s ease; will-change: transform; }
     #app-header.header-hidden { transform: translateY(-110%); }
@@ -105,6 +125,15 @@
 
       <!-- Dispatcher Menu (Visible when logged in as Dispatcher) -->
       <div id="dispatcher-header-actions" class="hidden items-center gap-2">
+        <button
+          type="button"
+          id="undo-btn"
+          onclick="undoLastAction()"
+          class="hidden inline-flex items-center gap-1.5 bg-white/15 hover:bg-white/25 text-white font-extrabold px-3.5 py-2 rounded-xl text-sm border border-white/20 transition cursor-pointer"
+          title="Undo the last delete"
+        >
+          <span class="text-base leading-none">&#8630;</span> Undo
+        </button>
         <div class="relative">
           <button
             type="button"
@@ -137,13 +166,23 @@
 
       <!-- Driver Header Actions (Visible when logged in as Driver) -->
       <div id="driver-header-actions" class="hidden items-center gap-2">
-        <button
-          type="button"
-          onclick="logoutSession()"
-          class="bg-white/15 hover:bg-white/25 text-white font-bold px-3.5 py-2 rounded-xl text-xs sm:text-sm border border-white/20 transition cursor-pointer"
-        >
-          Log Out
-        </button>
+        <div class="relative">
+          <button
+            type="button"
+            id="driver-menu-btn"
+            onclick="toggleDriverMenu()"
+            aria-haspopup="true"
+            aria-expanded="false"
+            class="inline-flex items-center gap-2 bg-haul-amber hover:bg-haul-amberHover text-white font-extrabold px-4 py-2 rounded-xl text-sm shadow-sm transition cursor-pointer"
+          >
+            <span class="text-base leading-none">&#9776;</span> Menu
+          </button>
+          <div id="driver-menu" class="hidden absolute left-0 sm:left-auto sm:right-0 mt-2 w-64 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-50 no-print">
+            <button type="button" onclick="closeDriverMenu(); openTimeOffModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128197; Days Off &amp; Back-By Times</button>
+            <div class="my-1 border-t border-slate-200"></div>
+            <button type="button" onclick="closeDriverMenu(); logoutSession()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-red-700 hover:bg-red-50 cursor-pointer">&#128274; Log Out</button>
+          </div>
+        </div>
       </div>
     </div>
   </header>
@@ -369,6 +408,7 @@
   <main id="dispatcher-view" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
 
     <!-- Original PDF Reader Drawer (Collapsible) -->
+    <div class="panel-overlay" onclick="if (event.target === this) closeMenuPanels()">
     <section id="original-pdf-panel" class="hidden bg-white rounded-2xl shadow-md border-2 border-blue-300 overflow-hidden no-print">
       <div class="bg-blue-900 text-white px-5 py-3 flex items-center justify-between">
         <div class="flex items-center gap-2">
@@ -378,27 +418,17 @@
         <button
           type="button"
           onclick="toggleOriginalPdfViewer(false)"
-          class="bg-white/15 hover:bg-white/25 text-white text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer"
-        >
-          Close PDF Reader
-        </button>
+          aria-label="Close"
+          class="text-white/80 hover:text-white px-2.5 py-1.5 rounded-lg bg-white/10 font-bold cursor-pointer"
+        >&#10005;</button>
       </div>
       <div id="original-pdf-container" class="p-4 bg-slate-800 max-h-[540px] overflow-y-auto space-y-4">
         <iframe id="original-pdf-iframe" class="w-full h-[500px] rounded-xl bg-white hidden"></iframe>
         <div id="original-pdf-pages-fallback" class="space-y-4"></div>
       </div>
     </section>
+    </div>
 
-    <!-- Jump-to-unassigned button (only shown when there are unassigned loads) -->
-    <button
-      type="button"
-      id="jump-to-overflow-btn"
-      onclick="jumpToOverflowLoads()"
-      class="hidden w-full items-center justify-between gap-3 bg-rose-700 hover:bg-rose-800 text-white font-extrabold text-sm px-5 py-3 rounded-2xl shadow-sm transition cursor-pointer no-print"
-    >
-      <span>&#9888; <span id="jump-to-overflow-label">0 Unassigned Loads</span></span>
-      <span class="text-xs font-black bg-white/20 px-2.5 py-1 rounded-lg">Jump down &darr;</span>
-    </button>
 
     <!-- Step 1: Dispatch Sheet / PDF / Email Extractor -->
     <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden no-print">
@@ -617,20 +647,20 @@
     </section>
 
     <!-- Completed Loads & Driver Payroll Settlement Section -->
+    <div class="panel-overlay" onclick="if (event.target === this) closeMenuPanels()">
     <section id="payroll-print-sheet" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
       <div class="bg-emerald-900 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 class="font-extrabold text-base sm:text-lg">Completed Loads &amp; Driver Payroll</h3>
           <p class="text-xs text-emerald-200">Loads drivers mark Completed appear here until you mark them paid.</p>
         </div>
-        <div class="flex items-center gap-2 no-print">
+        <div class="flex flex-wrap items-center gap-2 no-print">
           <button
             type="button"
             onclick="closePayroll()"
-            class="text-xs font-bold bg-white/15 hover:bg-white/25 text-white px-3 py-2 rounded-xl border border-white/25 cursor-pointer"
-          >
-            Close
-          </button>
+            aria-label="Close"
+            class="order-last text-white/80 hover:text-white px-2.5 py-1.5 rounded-lg bg-white/10 font-bold cursor-pointer"
+          >&#10005;</button>
           <select
             id="payroll-driver-filter"
             onchange="renderCompletedPayrollSection()"
@@ -656,8 +686,10 @@
       </div>
       <div id="completed-payroll-container" class="p-5 space-y-5"></div>
     </section>
+    </div>
 
     <!-- Overflow / Unassigned Pool -->
+    <div class="panel-overlay" onclick="if (event.target === this) closeMenuPanels()">
     <section id="overflow-pool-section" class="hidden bg-rose-50 border-2 border-rose-300 rounded-2xl overflow-hidden no-print">
       <div class="bg-rose-800 text-white px-5 py-3 flex items-center justify-between">
         <div class="flex items-center gap-2">
@@ -677,14 +709,14 @@
             type="button"
             onclick="toggleOverflowSection()"
             id="overflow-toggle-btn"
-            class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1 rounded-lg cursor-pointer"
-          >
-            Close
-          </button>
+            aria-label="Close"
+            class="text-white/80 hover:text-white px-2.5 py-1 rounded-lg bg-white/10 font-bold cursor-pointer"
+          >&#10005;</button>
         </div>
       </div>
       <div id="overflow-cards-grid" class="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
     </section>
+    </div>
 
   </main>
 
@@ -1013,6 +1045,61 @@
         <div class="flex gap-2">
           <button type="button" id="farm-note-delete-btn" onclick="deleteFarmNoteFromModal()" class="flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-extrabold py-3 rounded-xl cursor-pointer">Delete Note</button>
           <button type="button" onclick="saveFarmNoteFromModal()" class="flex-[2] bg-amber-600 hover:bg-amber-700 text-white font-extrabold py-3 rounded-xl cursor-pointer">Save Note</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Driver: Days Off & Back-By calendar -->
+  <div id="time-off-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 no-print" onclick="if (event.target === this) closeTimeOffModal()">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between">
+        <div>
+          <h3 class="font-extrabold text-lg">&#128197; Days Off &amp; Back-By Times</h3>
+          <p class="text-xs text-slate-300">Tap a day to ask for it off, or to say what time you need to be back at the wash bay.</p>
+        </div>
+        <button type="button" onclick="closeTimeOffModal()" aria-label="Close" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <div class="p-4 overflow-y-auto space-y-4">
+        <div class="flex items-center justify-between">
+          <button type="button" onclick="timeOffShiftMonth(-1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-black text-slate-800 cursor-pointer">&lsaquo;</button>
+          <span id="time-off-month-label" class="font-black text-slate-900"></span>
+          <button type="button" onclick="timeOffShiftMonth(1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-black text-slate-800 cursor-pointer">&rsaquo;</button>
+        </div>
+        <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-extrabold text-slate-500">
+          <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+        </div>
+        <div id="time-off-calendar" class="grid grid-cols-7 gap-1"></div>
+        <div class="flex flex-wrap gap-3 text-[11px] font-bold text-slate-600">
+          <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-red-600"></span> Day off</span>
+          <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-amber-500"></span> Back-by time</span>
+          <span class="inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-blue-600"></span> You have loads</span>
+        </div>
+
+        <div id="time-off-editor" class="hidden border-2 border-slate-200 rounded-2xl p-4 space-y-3 bg-slate-50">
+          <div class="font-black text-slate-900" id="time-off-editor-date"></div>
+          <div id="time-off-editor-loads" class="hidden text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2"></div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" id="time-off-kind-off" onclick="timeOffPickKind('off')" class="px-3 py-2.5 rounded-xl border-2 text-sm font-extrabold cursor-pointer">&#128683; Day Off</button>
+            <button type="button" id="time-off-kind-backby" onclick="timeOffPickKind('backby')" class="px-3 py-2.5 rounded-xl border-2 text-sm font-extrabold cursor-pointer">&#9200; Back By a Time</button>
+          </div>
+          <label id="time-off-backby-wrap" class="hidden block text-sm font-bold text-slate-700">
+            Back at the wash bay by:
+            <input type="time" id="time-off-backby" class="mt-1 w-full rounded-xl border-2 border-slate-300 bg-white px-3 py-2 font-bold" />
+          </label>
+          <label class="block text-sm font-bold text-slate-700">
+            Note for your dispatcher (optional)
+            <input type="text" id="time-off-note" maxlength="200" placeholder="e.g. doctor appointment" class="mt-1 w-full rounded-xl border-2 border-slate-300 bg-white px-3 py-2 font-semibold" />
+          </label>
+          <div class="flex gap-2">
+            <button type="button" onclick="saveTimeOffFromModal()" class="flex-1 bg-haul-amber hover:bg-haul-amberHover text-white font-extrabold py-2.5 rounded-xl cursor-pointer">Save</button>
+            <button type="button" id="time-off-clear-btn" onclick="clearTimeOffFromModal()" class="hidden flex-1 bg-white hover:bg-red-50 text-red-700 border-2 border-red-200 font-extrabold py-2.5 rounded-xl cursor-pointer">Remove Request</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="text-xs font-extrabold text-slate-500 uppercase tracking-wide mb-2">Your upcoming requests</div>
+          <div id="time-off-list" class="space-y-2"></div>
         </div>
       </div>
     </div>
@@ -1455,6 +1542,7 @@
       farmNotes: {},           // farm key -> { note, farmName, updatedByName, updatedAt } (shared with drivers)
       driverWeekStats: [],     // saved weekly totals per driver (fairness history)
       drivers: [],
+      timeOff: [],             // driver requests: { driverId, day, kind: 'off'|'backby', backBy, note }
       loads: [],
       loadArchive: new Map() // older paid loads, downloaded only when history is opened
     };
@@ -1524,6 +1612,7 @@
         farmNotes: {},
         driverWeekStats: [],
         drivers: [],
+        timeOff: [],
         loads: [],
         loadArchive: new Map()
       });
@@ -1782,7 +1871,7 @@
       const seq = ++fetchSeq;
 
       try {
-        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes] = await Promise.all([
+        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes, timeOffRes] = await Promise.all([
           supabase.from('companies').select('id, name').eq('id', companyId).maybeSingle(),
           // The PIN column is never requested
           supabase
@@ -1818,7 +1907,13 @@
             : Promise.resolve({ data: [], error: null }),
           // Farm notes are shared by everyone in the company, drivers included
           supabase.from('farm_notes').select('farm_key, farm_name, note, updated_by_name, updated_at').eq('company_id', companyId),
-          isStaff() ? supabase.rpc('get_company_pay_settings') : Promise.resolve({ data: null, error: null })
+          isStaff() ? supabase.rpc('get_company_pay_settings') : Promise.resolve({ data: null, error: null }),
+          // Day-off / back-by requests (drivers only get their own back)
+          supabase
+            .from('driver_time_off')
+            .select('driver_id, day, kind, back_by, note')
+            .eq('company_id', companyId)
+            .gte('day', new Date(Date.now() - 1000 * 60 * 60 * 24 * 14).toISOString().slice(0, 10))
         ]);
 
         if (compRes.error) throw compRes.error;
@@ -1838,6 +1933,15 @@
           appState.rates = { ...DEFAULT_RATES, ...(paySet.rates || {}) };
         }
         appState.drivers = (drvRes.data || []).map(mapDbRowToDriver);
+        if (timeOffRes && !timeOffRes.error && Array.isArray(timeOffRes.data)) {
+          appState.timeOff = timeOffRes.data.map(r => ({
+            driverId: r.driver_id,
+            day: r.day,
+            kind: r.kind,
+            backBy: r.back_by || '',
+            note: r.note || ''
+          }));
+        }
         appState.loads = isStaff()
           ? mergeWithArchive((loadRes.data || []).map(mapDbRowToLoad))
           : (loadRes.data || []).map(row => ({
@@ -1973,6 +2077,25 @@
       });
     }
 
+    // Day off / back-by requests. Drivers save their own; dispatchers can too.
+    export async function saveTimeOffRequest({ driverId, day, kind, backBy = '', note = '' }) {
+      const { error } = await supabase.from('driver_time_off').upsert(
+        { company_id: appState.companyId, driver_id: driverId, day, kind, back_by: kind === 'backby' ? backBy : null, note: note || null, updated_at: new Date().toISOString() },
+        { onConflict: 'company_id,driver_id,day' }
+      );
+      if (error) throw error;
+      appState.timeOff = appState.timeOff.filter(t => !(t.driverId === driverId && t.day === day));
+      appState.timeOff.push({ driverId, day, kind, backBy: kind === 'backby' ? backBy : '', note: note || '' });
+    }
+    export async function deleteTimeOffRequest(driverId, day) {
+      const { error } = await supabase.from('driver_time_off').delete().eq('company_id', appState.companyId).eq('driver_id', driverId).eq('day', day);
+      if (error) throw error;
+      appState.timeOff = appState.timeOff.filter(t => !(t.driverId === driverId && t.day === day));
+    }
+    export function getTimeOffRequest(driverId, day) {
+      return (appState.timeOff || []).find(t => t.driverId === driverId && t.day === day) || null;
+    }
+
     export function deleteDriverById(driverId) {
       return runWrite('driver removal', async companyId => {
         const { error } = await supabase.from('drivers').delete().eq('company_id', companyId).eq('id', driverId);
@@ -2092,6 +2215,7 @@
         .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_locations', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_notes', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_load_pings', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_time_off', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .subscribe(status => {
           if (status === 'SUBSCRIBED') updateSyncIndicator('Live Synced', 'bg-emerald-400');
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') updateSyncIndicator('Live Updates Paused', 'bg-amber-400');
@@ -2119,6 +2243,9 @@
     }
 
     window.__modStore = {
+      saveTimeOffRequest,
+      deleteTimeOffRequest,
+      getTimeOffRequest,
       SUPABASE_URL,
       SUPABASE_PUBLISHABLE_KEY,
       OVERFLOW,
@@ -2359,6 +2486,25 @@
       return false;
     }
 
+    function nextIsoDay(iso) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+      if (!m) return '';
+      const d = new Date(+m[1], +m[2] - 1, +m[3] + 1);
+      return `${d.getFullYear()}-${pad2b(d.getMonth() + 1)}-${pad2b(d.getDate())}`;
+    }
+    const formatDisplayDateB = iso => (window.__modMath.formatDisplayDate ? window.__modMath.formatDisplayDate(iso) : iso);
+    const formatTime12HrB = t => (window.__modMath.formatTime12Hr ? window.__modMath.formatTime12Hr(t) : t);
+    // Minutes from the plant to a wash bay after unloading
+    function washDriveMinutes(load) {
+      const plant = String(load.destinationAddress || load.destination || '').trim();
+      if (isLocalPlant(plant)) {
+        const w = nearestWashbay(plant);
+        return w ? w.min : 30;
+      }
+      // Out-of-state plant: assume the truck comes back home to wash
+      return estimateDriveMinutes(load.miles);
+    }
+
     export function checkDriverEligibilityForLoad(driver, candidateLoad, existingLoadsForDriver) {
       if (!driver) return { ok: false, reason: 'Invalid driver' };
       const dayName = getDayNameFromIso(candidateLoad.date);
@@ -2367,6 +2513,24 @@
       }
 
       const cand = loadInterval(candidateLoad);
+
+      // Dates the driver asked for off, or asked to be back at the wash bay by a set time
+      const requests = (appState.timeOff || []).filter(t => t.driverId === driver.id);
+      if (requests.length) {
+        const loadDays = [candidateLoad.date];
+        if (cand.e > 1440) loadDays.push(nextIsoDay(candidateLoad.date));
+        const off = requests.find(t => t.kind === 'off' && loadDays.includes(t.day));
+        if (off) return { ok: false, reason: `${driver.name} requested ${formatDisplayDateB(off.day)} off`, timeOff: true };
+        const back = requests.find(t => t.kind === 'backby' && t.day === candidateLoad.date && t.backBy);
+        if (back) {
+          let backMin = timeToMinutes(back.backBy);
+          if (backMin < 360) backMin += 1440; // before 6 AM means the next morning
+          const atWash = cand.e + UNLOAD_MINUTES + washDriveMinutes(candidateLoad);
+          if (atWash > backMin) {
+            return { ok: false, reason: `${driver.name} needs to be back at the wash bay by ${formatTime12HrB(back.backBy)} on ${formatDisplayDateB(back.day)}`, timeOff: true };
+          }
+        }
+      }
 
       if (driver.avoidNight && touchesNight(cand.s, cand.e)) {
         return { ok: false, reason: 'No overnight runs' };
@@ -2530,7 +2694,6 @@
       const shouldOpen = forceOpen !== null ? forceOpen : panel.classList.contains('hidden');
       if (shouldOpen) {
         panel.classList.remove('hidden');
-        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } else {
         panel.classList.add('hidden');
       }
@@ -4162,7 +4325,6 @@
 
       section.classList.remove('hidden');
       if (badge) badge.textContent = String(overflowLoads.length);
-      if (toggleBtn) toggleBtn.textContent = 'Close';
 
       if (uiState.isOverflowCollapsed) {
         grid.classList.add('hidden');
@@ -5118,8 +5280,6 @@
         showToast('No unassigned loads right now.', 'info');
         return;
       }
-      const section = document.getElementById('overflow-pool-section');
-      if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     Object.assign(window, { jumpToOverflowLoads });
@@ -5143,14 +5303,24 @@
       if (!menu || menu.classList.contains('hidden')) return;
       if (!e.target.closest('#dispatcher-menu') && !e.target.closest('#dispatcher-menu-btn')) closeDispatcherMenu();
     });
+    // Closes the pop-up panels opened from the menu (PDF, Unassigned, Driver Pay)
+    function closeMenuPanels() {
+      window.toggleOriginalPdfViewer?.(false);
+      if (!uiState.isOverflowCollapsed) {
+        uiState.isOverflowCollapsed = true;
+        renderOverflowPool();
+      }
+      if (uiState.payrollOpen) closePayroll();
+    }
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') closeDispatcherMenu();
+      if (e.key !== 'Escape') return;
+      closeDispatcherMenu();
+      closeMenuPanels();
     });
 
     function jumpToPayroll() {
       uiState.payrollOpen = true;
       renderCompletedPayrollSection();
-      document.getElementById('payroll-print-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     function closePayroll() {
       uiState.payrollOpen = false;
@@ -5244,7 +5414,7 @@
       }, { passive: true });
     })();
 
-    Object.assign(window, { toggleDispatcherMenu, closeDispatcherMenu, jumpToPayroll, closePayroll, shareOverflowLoads });
+    Object.assign(window, { closeMenuPanels, toggleDispatcherMenu, closeDispatcherMenu, jumpToPayroll, closePayroll, shareOverflowLoads });
 
     export function toggleOverflowSection() {
       uiState.isOverflowCollapsed = !uiState.isOverflowCollapsed;
@@ -5614,7 +5784,7 @@
   <!-- MODULE 7: AUTH, MODALS & GLOBAL EVENT BRIDGE                            -->
   <!-- ======================================================================= -->
   <script type="module" id="mod-main">
-    const { DAY_NAMES, escapeHtml, showToast, newId, todayLocalIso, isSplitPartner, sumLoadPay } = window.__modMath;
+    const { DAY_NAMES, escapeHtml, showToast, newId, todayLocalIso, isSplitPartner, sumLoadPay, formatTime12Hr, formatDisplayDate } = window.__modMath;
     const {
       supabase,
       appState,
@@ -6153,12 +6323,42 @@
     }
 
     async function signOutSupabaseCompany() {
+      forgetDispatcherUnlock();
       await supabase.auth.signOut();
       clearTenant();
       uiState.session = { role: null, driverId: null };
       await updateSupabaseAuthUI();
       switchActiveView('login');
       showToast('Signed out.', 'info');
+    }
+
+    // After the PIN is entered once, this device stays on the board through page
+    // refreshes until the dispatcher taps Lock / Switch or signs out.
+    const DISPATCHER_UNLOCK_KEY = 'livestock_dispatcher_unlock';
+    function rememberDispatcherUnlock(user) {
+      try {
+        localStorage.setItem(DISPATCHER_UNLOCK_KEY, JSON.stringify({ uid: user.id, companyId: appState.companyId }));
+      } catch (e) {}
+    }
+    function forgetDispatcherUnlock() {
+      try {
+        localStorage.removeItem(DISPATCHER_UNLOCK_KEY);
+      } catch (e) {}
+    }
+    async function resumeDispatcherIfUnlocked() {
+      let saved = null;
+      try {
+        saved = JSON.parse(localStorage.getItem(DISPATCHER_UNLOCK_KEY) || 'null');
+      } catch (e) {}
+      if (!saved) return false;
+      const user = await getCurrentUser();
+      if (!user || user.id !== saved.uid || !appState.companyId || appState.companyId !== saved.companyId || !isStaff()) {
+        forgetDispatcherUnlock();
+        return false;
+      }
+      uiState.session = { role: 'dispatcher', driverId: null };
+      switchActiveView('dispatcher');
+      return true;
     }
 
     async function verifyDispatcherPin(pin) {
@@ -6196,14 +6396,197 @@
       }
 
       uiState.session = { role: 'dispatcher', driverId: null };
+      rememberDispatcherUnlock(user);
       document.getElementById('dispatcher-pin-input').value = '';
       switchActiveView('dispatcher');
       if (result === null) showToast('No Dispatcher PIN is set for this company yet. Set one in "Pay & AI".', 'info');
     }
 
+    // ---------------------------------------------------------------------------
+    // Driver menu + Days Off / Back-By calendar
+    // ---------------------------------------------------------------------------
+    function toggleDriverMenu(force) {
+      const menu = document.getElementById('driver-menu');
+      const btn = document.getElementById('driver-menu-btn');
+      if (!menu) return;
+      const open = typeof force === 'boolean' ? force : menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', !open);
+      btn?.setAttribute('aria-expanded', String(open));
+    }
+    function closeDriverMenu() {
+      toggleDriverMenu(false);
+    }
+    document.addEventListener('click', e => {
+      const menu = document.getElementById('driver-menu');
+      if (!menu || menu.classList.contains('hidden')) return;
+      if (!e.target.closest('#driver-menu') && !e.target.closest('#driver-menu-btn')) closeDriverMenu();
+    });
+
+    const timeOffUi = { year: 0, month: 0, day: '', kind: 'off' };
+    const pad2 = n => String(n).padStart(2, '0');
+    const isoOf = (y, m, d) => `${y}-${pad2(m + 1)}-${pad2(d)}`;
+    const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+    // The driver this calendar is for (drivers: themselves)
+    const timeOffDriverId = () => uiState.session.driverId || appState.myDriverRecordId;
+
+    function openTimeOffModal() {
+      if (!timeOffDriverId()) {
+        showToast('Sign in to your driver account first.', 'error');
+        return;
+      }
+      const t = todayLocalIso().split('-').map(Number);
+      timeOffUi.year = t[0];
+      timeOffUi.month = t[1] - 1;
+      timeOffUi.day = '';
+      document.getElementById('time-off-editor').classList.add('hidden');
+      renderTimeOffCalendar();
+      document.getElementById('time-off-modal').classList.remove('hidden');
+    }
+    function closeTimeOffModal() {
+      document.getElementById('time-off-modal').classList.add('hidden');
+    }
+    function timeOffShiftMonth(delta) {
+      const d = new Date(timeOffUi.year, timeOffUi.month + delta, 1);
+      const t = todayLocalIso().split('-').map(Number);
+      if (d.getFullYear() * 12 + d.getMonth() < t[0] * 12 + (t[1] - 1)) return; // no past months
+      timeOffUi.year = d.getFullYear();
+      timeOffUi.month = d.getMonth();
+      renderTimeOffCalendar();
+    }
+
+    function renderTimeOffCalendar() {
+      const driverId = timeOffDriverId();
+      const today = todayLocalIso();
+      const { year, month } = timeOffUi;
+      document.getElementById('time-off-month-label').textContent = `${MONTH_NAMES[month]} ${year}`;
+      const firstDow = new Date(year, month, 1).getDay();
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const loadDays = new Set(appState.loads.filter(l => l.driverId === driverId && !l.completed).map(l => l.date));
+      let html = '';
+      for (let i = 0; i < firstDow; i++) html += '<div></div>';
+      for (let d = 1; d <= daysInMonth; d++) {
+        const iso = isoOf(year, month, d);
+        const past = iso < today;
+        const req = window.__modStore.getTimeOffRequest(driverId, iso);
+        const selected = iso === timeOffUi.day;
+        let cls = 'bg-slate-100 text-slate-800 hover:bg-slate-200';
+        if (req?.kind === 'off') cls = 'bg-red-600 text-white';
+        else if (req?.kind === 'backby') cls = 'bg-amber-500 text-white';
+        if (past) cls = 'bg-transparent text-slate-300 cursor-not-allowed';
+        html += `<button type="button" ${past ? 'disabled' : `onclick="timeOffSelectDay('${iso}')"`} class="relative h-11 rounded-lg text-sm font-extrabold ${cls} ${selected ? 'ring-4 ring-haul-navy/40' : ''} ${iso === today ? 'underline' : ''} cursor-pointer">
+          ${d}
+          ${req?.kind === 'backby' && !past ? `<span class="absolute bottom-0.5 left-0 right-0 text-[8px] leading-none font-black">${escapeHtml(formatTime12Hr(req.backBy))}</span>` : ''}
+          ${loadDays.has(iso) && !past ? '<span class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-blue-600"></span>' : ''}
+        </button>`;
+      }
+      document.getElementById('time-off-calendar').innerHTML = html;
+      renderTimeOffList();
+    }
+
+    function renderTimeOffList() {
+      const driverId = timeOffDriverId();
+      const today = todayLocalIso();
+      const mine = (appState.timeOff || []).filter(t => t.driverId === driverId && t.day >= today).sort((a, b) => a.day.localeCompare(b.day));
+      const list = document.getElementById('time-off-list');
+      if (!mine.length) {
+        list.innerHTML = '<div class="text-sm text-slate-500 font-semibold">No requests yet.</div>';
+        return;
+      }
+      list.innerHTML = mine
+        .map(
+          t => `<button type="button" onclick="timeOffSelectDay('${t.day}')" class="w-full text-left flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${t.kind === 'off' ? 'border-red-200 bg-red-50' : 'border-amber-200 bg-amber-50'} cursor-pointer">
+            <span class="font-extrabold text-sm text-slate-900">${escapeHtml(formatDisplayDate(t.day))}</span>
+            <span class="text-xs font-bold ${t.kind === 'off' ? 'text-red-700' : 'text-amber-800'}">${t.kind === 'off' ? 'Day off' : `Back by ${escapeHtml(formatTime12Hr(t.backBy))}`}${t.note ? ` &middot; ${escapeHtml(t.note)}` : ''}</span>
+          </button>`
+        )
+        .join('');
+    }
+
+    function timeOffSelectDay(iso) {
+      const driverId = timeOffDriverId();
+      const p = iso.split('-').map(Number);
+      timeOffUi.year = p[0];
+      timeOffUi.month = p[1] - 1;
+      timeOffUi.day = iso;
+      const req = window.__modStore.getTimeOffRequest(driverId, iso);
+      timeOffUi.kind = req?.kind || 'off';
+      document.getElementById('time-off-editor-date').textContent = formatDisplayDate(iso);
+      document.getElementById('time-off-backby').value = req?.backBy || '';
+      document.getElementById('time-off-note').value = req?.note || '';
+      document.getElementById('time-off-clear-btn').classList.toggle('hidden', !req);
+      const dayLoads = appState.loads.filter(l => l.driverId === driverId && l.date === iso && !l.completed);
+      const loadsBox = document.getElementById('time-off-editor-loads');
+      loadsBox.classList.toggle('hidden', !dayLoads.length);
+      loadsBox.textContent = dayLoads.length
+        ? `You already have ${dayLoads.length} load${dayLoads.length === 1 ? '' : 's'} this day. Your dispatcher will see your request.`
+        : '';
+      timeOffPickKind(timeOffUi.kind);
+      document.getElementById('time-off-editor').classList.remove('hidden');
+      renderTimeOffCalendar();
+      document.getElementById('time-off-editor').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function timeOffPickKind(kind) {
+      timeOffUi.kind = kind;
+      const on = 'bg-haul-navy text-white border-haul-navy';
+      const off = 'bg-white text-slate-800 border-slate-300';
+      const b1 = document.getElementById('time-off-kind-off');
+      const b2 = document.getElementById('time-off-kind-backby');
+      b1.className = `px-3 py-2.5 rounded-xl border-2 text-sm font-extrabold cursor-pointer ${kind === 'off' ? on : off}`;
+      b2.className = `px-3 py-2.5 rounded-xl border-2 text-sm font-extrabold cursor-pointer ${kind === 'backby' ? on : off}`;
+      document.getElementById('time-off-backby-wrap').classList.toggle('hidden', kind !== 'backby');
+      if (kind === 'backby') setTimeout(() => document.getElementById('time-off-backby')?.focus(), 50);
+    }
+
+    async function saveTimeOffFromModal() {
+      const driverId = timeOffDriverId();
+      const day = timeOffUi.day;
+      if (!driverId || !day) return;
+      if (day < todayLocalIso()) {
+        showToast('Pick today or a day in the future.', 'error');
+        return;
+      }
+      const kind = timeOffUi.kind;
+      const backBy = val('time-off-backby').trim();
+      if (kind === 'backby' && !backBy) {
+        showToast('Enter the time you need to be back at the wash bay.', 'error');
+        return;
+      }
+      try {
+        await window.__modStore.saveTimeOffRequest({ driverId, day, kind, backBy, note: val('time-off-note').trim() });
+      } catch (err) {
+        showToast(friendlyError(err, 'Could not save your request.'), 'error');
+        return;
+      }
+      document.getElementById('time-off-editor').classList.add('hidden');
+      timeOffUi.day = '';
+      renderTimeOffCalendar();
+      showToast(kind === 'off' ? `${formatDisplayDate(day)} requested off.` : `Back at the wash bay by ${formatTime12Hr(backBy)} on ${formatDisplayDate(day)}.`, 'success');
+    }
+
+    async function clearTimeOffFromModal() {
+      const driverId = timeOffDriverId();
+      const day = timeOffUi.day;
+      if (!driverId || !day) return;
+      try {
+        await window.__modStore.deleteTimeOffRequest(driverId, day);
+      } catch (err) {
+        showToast(friendlyError(err, 'Could not remove the request.'), 'error');
+        return;
+      }
+      document.getElementById('time-off-editor').classList.add('hidden');
+      timeOffUi.day = '';
+      renderTimeOffCalendar();
+      showToast(`Request for ${formatDisplayDate(day)} removed.`, 'info');
+    }
+
     // Dispatcher "Lock / Switch" returns to the PIN screen but stays signed in to the
     // company. Driver "Log Out" signs the phone out completely.
     async function logoutSession() {
+      forgetDispatcherUnlock();
+      undoStack.length = 0;
+      updateUndoButton();
       if (uiState.session.role === 'driver') {
         await supabase.auth.signOut();
         clearTenant();
@@ -6215,7 +6598,7 @@
     }
 
     function closeAllModals() {
-      ['load-modal', 'roster-modal', 'settings-modal', 'two-step-delete-modal'].forEach(id => document.getElementById(id)?.classList.add('hidden'));
+      ['load-modal', 'roster-modal', 'settings-modal', 'two-step-delete-modal', 'time-off-modal'].forEach(id => document.getElementById(id)?.classList.add('hidden'));
       uiState.pendingDeleteAction = null;
     }
 
@@ -6558,6 +6941,66 @@
       await saveDriverWeekStats(rows);
     }
 
+    // ---------------------------------------------------------------------------
+    // Undo (deleted loads, cleared week, removed driver, marked paid)
+    // Kept for this browser tab only; up to the last 10 actions.
+    // ---------------------------------------------------------------------------
+    const undoStack = [];
+    const copyOf = obj => JSON.parse(JSON.stringify(obj));
+
+    function pushUndo(entry) {
+      undoStack.push(entry);
+      if (undoStack.length > 10) undoStack.shift();
+      updateUndoButton();
+    }
+
+    function updateUndoButton() {
+      const btn = document.getElementById('undo-btn');
+      if (!btn) return;
+      const last = undoStack[undoStack.length - 1];
+      btn.classList.toggle('hidden', !last);
+      btn.title = last ? `Undo: ${last.label}` : 'Undo the last delete';
+    }
+
+    async function undoLastAction() {
+      if (!requireDispatcher()) return;
+      const entry = undoStack.pop();
+      updateUndoButton();
+      if (!entry) {
+        showToast('Nothing to undo.', 'info');
+        return;
+      }
+      let ok = true;
+      if (entry.type === 'RESTORE_LOADS') {
+        const have = new Set(appState.loads.map(l => l.id));
+        const back = entry.loads.filter(l => !have.has(l.id)).map(copyOf);
+        appState.loads.push(...back);
+        renderDispatcherDashboard();
+        ok = await saveLoads(back);
+      } else if (entry.type === 'RESTORE_DRIVER') {
+        if (!findDriver(entry.driver.id)) appState.drivers.push(copyOf(entry.driver));
+        const moved = [];
+        entry.loadDrivers.forEach(({ id, driverId }) => {
+          const l = findLoad(id);
+          if (l && l.driverId === OVERFLOW) {
+            l.driverId = driverId;
+            moved.push(l);
+          }
+        });
+        renderRosterDriversList();
+        renderDispatcherDashboard();
+        ok = (await saveDrivers([findDriver(entry.driver.id)])) && (await saveLoads(moved));
+      } else if (entry.type === 'UNMARK_PAID') {
+        const targets = entry.loadIds.map(findLoad).filter(Boolean);
+        targets.forEach(l => {
+          l.paidAt = null;
+        });
+        renderDispatcherDashboard();
+        ok = await saveLoads(targets);
+      }
+      if (ok) showToast(`Undone: ${entry.label}.`, 'success');
+    }
+
     async function executeConfirmedDelete() {
       const action = uiState.pendingDeleteAction;
       if (uiState.session.role !== 'dispatcher' || !action) return;
@@ -6566,22 +7009,32 @@
         if (!(await confirmDeletePin())) return;
         closeTwoStepDeleteModal();
         closeLoadModal();
+        const gone = findLoad(action.loadId);
         appState.loads = appState.loads.filter(l => l.id !== action.loadId);
         renderDispatcherDashboard();
-        if (await deleteLoadsByIds([action.loadId])) showToast('Load permanently deleted.', 'info');
+        if (await deleteLoadsByIds([action.loadId])) {
+          if (gone) pushUndo({ type: 'RESTORE_LOADS', label: `deleted ${gone.moveNumber ? `Move #${gone.moveNumber}` : gone.pickupFarm || 'load'}`, loads: [copyOf(gone)] });
+          showToast('Load deleted. Tap Undo at the top to bring it back.', 'info');
+        }
       } else if (action.type === 'CLEAR_WEEK') {
         if (!(await confirmDeletePin())) return;
         closeTwoStepDeleteModal();
         await snapshotWeekStats(appState.loads);
         const toDelete = appState.loads.filter(l => !l.completed);
         const ids = new Set(toDelete.map(l => l.id));
+        const goneLoads = toDelete.map(copyOf);
         appState.loads = appState.loads.filter(l => !ids.has(l.id));
         renderDispatcherDashboard();
-        if (await deleteLoadsByIds([...ids])) showToast(`Weekly schedule cleared (${ids.size} loads).`, 'info');
+        if (await deleteLoadsByIds([...ids])) {
+          if (goneLoads.length) pushUndo({ type: 'RESTORE_LOADS', label: `cleared week (${goneLoads.length} loads)`, loads: goneLoads });
+          showToast(`Weekly schedule cleared (${ids.size} loads). Tap Undo at the top to bring them back.`, 'info');
+        }
       } else if (action.type === 'REMOVE_DRIVER') {
         closeTwoStepDeleteModal();
         const drv = findDriver(action.driverId);
         const affected = appState.loads.filter(l => l.driverId === action.driverId);
+        const driverCopy = drv ? copyOf(drv) : null;
+        const loadDrivers = affected.map(l => ({ id: l.id, driverId: l.driverId }));
         affected.forEach(l => {
           l.driverId = OVERFLOW;
         });
@@ -6590,7 +7043,8 @@
         renderDispatcherDashboard();
         // Move their loads first, then delete the driver
         if ((await saveLoads(affected)) && (await deleteDriverById(action.driverId))) {
-          showToast(`Removed ${drv?.name || 'driver'}.`, 'info');
+          if (driverCopy) pushUndo({ type: 'RESTORE_DRIVER', label: `removed ${driverCopy.name}`, driver: driverCopy, loadDrivers });
+          showToast(`Removed ${drv?.name || 'driver'}. Tap Undo at the top to bring them back.`, 'info');
         }
       } else if (action.type === 'MARK_PAID') {
         closeTwoStepDeleteModal();
@@ -6601,7 +7055,10 @@
           l.paidAt = nowIso;
         });
         renderDispatcherDashboard();
-        if (await saveLoads(targets)) showToast(`Marked ${targets.length} load${targets.length === 1 ? '' : 's'} paid.`, 'success');
+        if (await saveLoads(targets)) {
+          pushUndo({ type: 'UNMARK_PAID', label: `marked ${targets.length} load${targets.length === 1 ? '' : 's'} paid`, loadIds: targets.map(l => l.id) });
+          showToast(`Marked ${targets.length} load${targets.length === 1 ? '' : 's'} paid.`, 'success');
+        }
       }
     }
 
@@ -6961,12 +7418,23 @@
           saveFarmLocation(farmName, loadObj.pickupAddress, pin ? Number(pin[1]) : null, pin ? Number(pin[2]) : null);
         }
       }
+      // A driver picked by hand still gets the load, but warn if they asked for that day
+      let timeOffWarning = '';
+      if (driverChoice !== 'AUTO' && driverChoice !== OVERFLOW && !loadObj.completed) {
+        const drv = findDriver(loadObj.driverId);
+        const check = drv ? checkDriverEligibilityForLoad(drv, loadObj, []) : null;
+        if (check && !check.ok && check.timeOff) timeOffWarning = check.reason;
+      }
       if (await saveLoads(changed)) {
         const assignedTo = findDriver(loadObj.driverId)?.name;
-        showToast(
-          existingLoad ? 'Load updated!' : `Load added as Draft${driverChoice === 'AUTO' ? ` (${assignedTo ? `assigned to ${assignedTo}` : 'no driver available: Unassigned'})` : ''}.`,
-          'success'
-        );
+        if (timeOffWarning) {
+          showToast(`Saved, but heads up: ${timeOffWarning}.`, 'error');
+        } else {
+          showToast(
+            existingLoad ? 'Load updated!' : `Load added as Draft${driverChoice === 'AUTO' ? ` (${assignedTo ? `assigned to ${assignedTo}` : 'no driver available: Unassigned'})` : ''}.`,
+            'success'
+          );
+        }
       }
     }
 
@@ -7023,6 +7491,19 @@
             <span class="text-xs font-bold text-slate-500">Days Off (Red = Off):</span>
             ${dayButtons}
           </div>
+          ${(() => {
+            const today = todayLocalIso();
+            const reqs = (appState.timeOff || []).filter(t => t.driverId === drv.id && t.day >= today).sort((a, b) => a.day.localeCompare(b.day));
+            if (!reqs.length) return '';
+            return `<div class="flex flex-wrap items-center gap-1.5 text-xs">
+              <span class="font-bold text-slate-500">&#128197; Requested:</span>
+              ${reqs
+                .map(
+                  t => `<span title="${escapeHtml(t.note || '')}" class="px-2 py-0.5 rounded-lg font-extrabold ${t.kind === 'off' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900'}">${escapeHtml(window.__modMath.formatDisplayDate(t.day))} ${t.kind === 'off' ? 'off' : `back by ${escapeHtml(window.__modMath.formatTime12Hr(t.backBy))}`}${t.note ? ' &#128172;' : ''}</span>`
+                )
+                .join('')}
+            </div>`;
+          })()}
           <div class="flex flex-wrap items-center gap-4 text-xs pt-1">
             <label class="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
               <input type="checkbox" data-id="${id}" ${drv.avoidNight ? 'checked' : ''} onchange="toggleDriverNightRule(this.dataset.id, this.checked)" />
@@ -7433,7 +7914,17 @@
       saveLockedApiKeys,
       openSettingsModal,
       closeSettingsModal,
-      saveSettingsFromModal
+      saveSettingsFromModal,
+      undoLastAction,
+      toggleDriverMenu,
+      closeDriverMenu,
+      openTimeOffModal,
+      closeTimeOffModal,
+      timeOffShiftMonth,
+      timeOffSelectDay,
+      timeOffPickKind,
+      saveTimeOffFromModal,
+      clearTimeOffFromModal
     });
 
     window.addEventListener('unhandledrejection', e => {
@@ -7459,6 +7950,8 @@
         uiState.session = { role: 'driver', driverId: appState.myDriverRecordId };
         switchActiveView('driver');
       }
+      // A dispatcher who already entered the PIN on this device goes straight to the board
+      if (!uiState.session.role) await resumeDispatcherIfUnlocked();
       await updateSupabaseAuthUI();
       await refreshActiveView();
     });
