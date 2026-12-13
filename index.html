@@ -4,6 +4,22 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Livestock Hauling Dispatch &amp; Driver Portal</title>
+  <!-- Phone app (Add to Home Screen) -->
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="Dispatch" />
+  <script>
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/sw.js').catch(function () {});
+      });
+    }
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -1226,6 +1242,7 @@
     }
 
     export function formatTime12Hr(hhmm) {
+      if (!hhmm || !String(hhmm).includes(':')) return 'Time not given';
       return minutesTo12Hr(timeToMinutes(hhmm));
     }
 
@@ -1730,8 +1747,9 @@
         // Unassigned loads are stored as NULL, never as the text 'OVERFLOW_POOL'
         driver_id: load.driverId && load.driverId !== OVERFLOW ? load.driverId : null,
         load_date: load.date,
-        pickup_time: load.pickupTime || '06:00',
-        dropoff_time: load.dropoffTime || '09:00',
+        // A time that wasn't on the sheet is stored blank, never guessed
+        pickup_time: load.pickupTime || '',
+        dropoff_time: load.dropoffTime || '',
         pickup_farm: load.pickupFarm || '',
         pickup_address: load.pickupAddress || '',
         farmer_phone: load.farmerPhone || '',
@@ -1761,8 +1779,8 @@
         splitTag: row.split_tag || '',
         driverId: row.driver_id || OVERFLOW,
         date: row.load_date || '',
-        pickupTime: row.pickup_time || '06:00',
-        dropoffTime: row.dropoff_time || '09:00',
+        pickupTime: row.pickup_time || '',
+        dropoffTime: row.dropoff_time || '',
         pickupFarm: row.pickup_farm || '',
         pickupAddress: row.pickup_address || '',
         farmerPhone: row.farmer_phone || '',
@@ -2470,8 +2488,25 @@
     // pickup is treated as the next morning.
     function loadInterval(load) {
       const day = isoToDayNumber(load.date);
-      const s = timeToMinutes(load.pickupTime);
-      let e = timeToMinutes(load.dropoffTime);
+      const hasTime = t => Boolean(t) && String(t).includes(':');
+      // Missing times are only estimated here for planning (pickup + drive time); they are never saved
+      const drive = Math.max(60, estimateDriveMinutes(load.miles) || 0);
+      let s;
+      let e;
+      if (hasTime(load.pickupTime)) {
+        s = timeToMinutes(load.pickupTime);
+        e = hasTime(load.dropoffTime) ? timeToMinutes(load.dropoffTime) : s + drive;
+      } else if (hasTime(load.dropoffTime)) {
+        e = timeToMinutes(load.dropoffTime);
+        s = e - drive;
+        if (s < 0) {
+          s += 1440;
+          e += 1440;
+        }
+      } else {
+        s = 360; // no times at all: plan from 6 AM
+        e = s + drive;
+      }
       if (e <= s) e += 1440;
       return { s, e, absStart: day * 1440 + s, absEnd: day * 1440 + e, day };
     }
@@ -3444,13 +3479,8 @@
         const m = seg.match(LOAD_PHRASE_RE);
         if (!m) return null; // not this format: let the other readers try
         const pickupTime = phraseTimeTo24(m[2]);
-        // No arrival time given: plan on about 3 hours after pickup
-        let dropoffTime = m[5] ? phraseTimeTo24(m[5]) : '';
-        if (!dropoffTime && pickupTime) {
-          const [h, mi] = pickupTime.split(':').map(Number);
-          const total = (h * 60 + mi + 180) % (24 * 60);
-          dropoffTime = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-        }
+        // No arrival time written: leave it blank
+        const dropoffTime = m[5] ? phraseTimeTo24(m[5]) : '';
         loads.push({
           moveNumber: '',
           splitTag: '',
@@ -3776,7 +3806,8 @@
        - Copy the complete, untruncated dispatch text block for each load into rawClipping.
     4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").
     5. Text messages & screenshots: The input may be a casual text message or a phone screenshot instead of a dispatch sheet (e.g. "Load at Jon Stauffer at 5, load 170 for leidys at 9"). Each "load at <farm> at <time>" is one load: pickupFarm is the farm, pickupTime is the time. Times are a.m. unless the message says pm/afternoon/evening. A bare number of animals ("170", "load 170") is the head count; put it in livestock (e.g. "170 Market Hogs"). "for <plant>" or "to <plant>" is the destination (e.g. "leidys" means "Leidy's LLC"). "at 9" after the destination is the dropoffTime. Words like "tomorrow" or a weekday mean that date relative to today (${today}). Ignore phone UI text (names, timestamps of the messages, "Delivered", keyboard, battery, etc.).
-    6. Destination rule: If a load has a Move Number (a long number), it ALWAYS goes to Clemens Food Group in Hatfield, PA (unless it explicitly says Michigan/Coldwater). If a load has NO Move Number, it is probably going somewhere else: use only the destination written in the message, and leave destination "" if none is written. Never guess Clemens for a load without a Move Number.
+    6. Destination rule: On a printed dispatch sheet (PDF), a load with a Move Number (a long number) goes to Clemens Food Group in Hatfield, PA (unless it explicitly says Michigan/Coldwater). For a screenshot, photo or text message, use ONLY the destination actually written; if no drop-off is written, return destination "" and destinationAddress "". Never guess Clemens or any other plant.
+    8. Times: pickupTime and dropoffTime must be times actually written for that load. If a time is not written, return "". Never fill in 9:00, 6:00 or any estimated time.
     7. Culls: If a load has culls (cull sows/hogs riding with the load), ALWAYS include them in the livestock field with the count, e.g. "160 Market Hogs + 8 Culls", and keep the cull line in rawClipping. Never drop culls.`;
 
       const responseSchema = {
@@ -3961,6 +3992,8 @@
         const fallbackDate = dominantSheetDate || todayLocalIso();
         let usedTodayFallback = false;
         let noDestinationCount = 0;
+        let noTimeCount = 0;
+        const fromPdfSheet = pendingPdfPageImages.length > 0;
 
         const normalized = deduped.map(raw => {
           const milesNum = Number(raw.miles);
@@ -3984,16 +4017,29 @@
           // A load with a Move # always goes to Clemens (Hatfield, unless it says Michigan).
           // A load with no Move # is probably going somewhere else, so don't assume Clemens.
           const hasMoveNumber = Boolean(normalizeMoveKey(raw.moveNumber));
-          if (hasMoveNumber) {
+          // Screenshots, photos and typed text: only use a drop-off that is actually written
+          const clipText = String(raw.rawClipping || '').toLowerCase();
+          if (!fromPdfSheet && cleanDest) {
+            const words = cleanDest.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length >= 4);
+            const written = !clipText || words.some(w => clipText.includes(w)) || (/leidy/.test(cleanDest.toLowerCase()) && /leid/.test(clipText));
+            if (!written) {
+              cleanDest = '';
+              cleanDestAddr = '';
+            }
+          }
+          if (hasMoveNumber && fromPdfSheet) {
             const toMichigan = /\b(?:michigan|coldwater)\b|\bMI\b/i.test(`${cleanDest} ${cleanDestAddr} ${raw.rawClipping || ''}`);
             cleanDest = 'Clemens';
             if (!toMichigan) cleanDestAddr = '';
           }
           const dropOff =
-            !hasMoveNumber && !cleanDest && !cleanDestAddr
+            !cleanDest && !cleanDestAddr && !(hasMoveNumber && fromPdfSheet)
               ? { destination: '', destinationAddress: '' }
               : resolveDropOff(cleanDest, cleanDestAddr, raw.rawClipping);
-          if (!hasMoveNumber && !dropOff.destination) noDestinationCount += 1;
+          if (!dropOff.destination) noDestinationCount += 1;
+          const pickupTime = normalizeTo24Hr(raw.pickupTime, '');
+          const dropoffTime = normalizeTo24Hr(raw.dropoffTime, '');
+          if (!pickupTime || !dropoffTime) noTimeCount += 1;
 
           let resolvedDate = normalizeSheetDate(raw.date, '') || extractDateFromText(raw.rawClipping);
           if (!resolvedDate) {
@@ -4008,8 +4054,8 @@
             splitTag: normalizeSplitKey(raw.splitTag) ? String(raw.splitTag || '').trim() : '',
             driverId: OVERFLOW,
             date: resolvedDate,
-            pickupTime: normalizeTo24Hr(raw.pickupTime, '06:00'),
-            dropoffTime: normalizeTo24Hr(raw.dropoffTime, '09:00'),
+            pickupTime,
+            dropoffTime,
             pickupFarm: farmName,
             pickupAddress: cleanPickupAddr,
             farmerPhone: String(raw.farmerPhone || '').trim(),
@@ -4029,7 +4075,12 @@
 
         if (noDestinationCount) {
           warnings.push(
-            `${noDestinationCount} load${noDestinationCount === 1 ? ' has' : 's have'} no Move # and no drop-off, so the drop-off was left blank. Tap Edit and fill in where ${noDestinationCount === 1 ? 'it goes' : 'they go'}.`
+            `${noDestinationCount} load${noDestinationCount === 1 ? ' has' : 's have'} no drop-off written, so it was left blank. Tap Edit and fill in where ${noDestinationCount === 1 ? 'it goes' : 'they go'}.`
+          );
+        }
+        if (noTimeCount) {
+          warnings.push(
+            `${noTimeCount} load${noTimeCount === 1 ? ' is' : 's are'} missing a pickup or arrival time, so ${noTimeCount === 1 ? 'it was' : 'they were'} left blank. Tap Edit to add ${noTimeCount === 1 ? 'it' : 'them'}.`
           );
         }
         if (usedTodayFallback) {
@@ -7386,12 +7437,12 @@
           driverChoice !== OVERFLOW &&
           (existingLoad ? Boolean(existingLoad.driverPinned) || existingLoad.driverId !== driverChoice : true),
         date,
-        pickupTime: val('field-pickup-time') || '06:00',
-        dropoffTime: val('field-dropoff-time') || '09:00',
+        pickupTime: val('field-pickup-time'),
+        dropoffTime: val('field-dropoff-time'),
         pickupFarm: farmName,
         pickupAddress: val('field-pickup-address').trim(),
         farmerPhone: val('field-farmer-phone').trim(),
-        destination: val('field-destination').trim() || 'Clemens Food Group',
+        destination: val('field-destination').trim(),
         destinationAddress: val('field-destination-address').trim(),
         livestock: val('field-livestock').trim() || 'Market Hogs',
         miles,
