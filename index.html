@@ -4619,7 +4619,7 @@
             <div class="flex items-center gap-1.5">
               ${
                 load.completed
-                  ? `<button type="button" data-id="${id}" onclick="reopenCompletedLoad(this.dataset.id)" class="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold cursor-pointer">Reopen</button>`
+                  ? `<button type="button" data-id="${id}" onclick="reopenCompletedLoad(this.dataset.id)" title="Driver tapped Completed by mistake? Put this load back on their open loads." class="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold cursor-pointer">&#8630; Not Completed</button>`
                   : ''
               }
               <button type="button" data-id="${id}" onclick="openLoadModal(this.dataset.id)" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold cursor-pointer">Edit</button>
@@ -4746,6 +4746,7 @@
                             .map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`)
                             .join('')}
                         </select>
+                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="reopenCompletedLoad(this.dataset.id)" title="Driver tapped Completed by mistake? Put this load back on their open loads." class="px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold cursor-pointer">&#8630; Not Completed</button>
                         <button type="button" data-id="${escapeHtml(l.id)}" onclick="requestDeleteLoadVerification(this.dataset.id)" class="px-2 py-1 rounded-md bg-red-50 hover:bg-red-100 text-red-700 font-bold cursor-pointer">Delete</button>
                       </div>
                     </td>
@@ -6748,13 +6749,23 @@
       if (!requireDispatcher()) return;
       const target = findLoad(loadId);
       if (!target) return;
-      const group = splitGroup(target);
+      if (target.paidAt) {
+        showToast('This load is already marked paid, so it can no longer be set back to not completed.', 'error');
+        return;
+      }
+      const group = splitGroup(target).filter(l => l.completed && !l.paidAt);
+      const before = group.map(l => ({ id: l.id, completedAt: l.completedAt || null }));
       group.forEach(l => {
         l.completed = false;
         l.completedAt = null;
       });
       renderDispatcherDashboard();
-      if (await saveLoads(group)) showToast('Load reopened.', 'info');
+      if (await saveLoads(group)) {
+        const who = findDriver(target.driverId)?.name;
+        const label = target.moveNumber ? `Move #${target.moveNumber}` : target.pickupFarm || 'load';
+        pushUndo({ type: 'RECOMPLETE', label: `set ${label} back to not completed`, loads: before });
+        showToast(`${label} is no longer completed. It's off payroll and back on ${who ? `${who}'s` : "the driver's"} open loads.`, 'success');
+      }
     }
 
     async function reassignLoad(loadId, newDriverId) {
@@ -6990,6 +7001,17 @@
         renderRosterDriversList();
         renderDispatcherDashboard();
         ok = (await saveDrivers([findDriver(entry.driver.id)])) && (await saveLoads(moved));
+      } else if (entry.type === 'RECOMPLETE') {
+        const targets = [];
+        entry.loads.forEach(({ id, completedAt }) => {
+          const l = findLoad(id);
+          if (!l) return;
+          l.completed = true;
+          l.completedAt = completedAt || new Date().toISOString();
+          targets.push(l);
+        });
+        renderDispatcherDashboard();
+        ok = await saveLoads(targets);
       } else if (entry.type === 'UNMARK_PAID') {
         const targets = entry.loadIds.map(findLoad).filter(Boolean);
         targets.forEach(l => {
