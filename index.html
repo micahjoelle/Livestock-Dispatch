@@ -43,6 +43,9 @@
       #week-print-sheet .print-week-grid > div { break-inside: avoid; }
     }
     #week-print-sheet { display: none; }
+    /* Header hides when scrolling down, comes back when scrolling up */
+    #app-header { transition: transform 0.25s ease; will-change: transform; }
+    #app-header.header-hidden { transform: translateY(-110%); }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-900 font-sans antialiased min-h-screen flex flex-col">
@@ -76,7 +79,7 @@
   <div id="toast-container" class="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none no-print"></div>
 
   <!-- Top Navigation Header -->
-  <header class="bg-haul-navy text-white shadow-lg border-b-4 border-haul-amber sticky top-0 z-30 no-print">
+  <header id="app-header" class="bg-haul-navy text-white shadow-lg border-b-4 border-haul-amber sticky top-0 z-30 no-print">
     <div class="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
         <div class="bg-haul-amber/20 border border-haul-amber/50 p-2 rounded-xl shrink-0">
@@ -114,7 +117,7 @@
             <span class="text-base leading-none">&#9776;</span> Menu
             <span id="menu-overflow-dot" class="hidden bg-rose-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full"></span>
           </button>
-          <div id="dispatcher-menu" class="hidden absolute right-0 mt-2 w-72 max-w-[90vw] bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-50 no-print">
+          <div id="dispatcher-menu" class="hidden absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] max-h-[75vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-50 no-print">
             <button type="button" id="header-view-pdf-btn" onclick="closeDispatcherMenu(); toggleOriginalPdfViewer()" class="hidden w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128196; View Original PDF</button>
             <button type="button" onclick="closeDispatcherMenu(); openLoadModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#10133; Add Manual Load</button>
             <button type="button" onclick="closeDispatcherMenu(); jumpToOverflowLoads()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">
@@ -5215,6 +5218,31 @@
         showToast('Opening your email with the load details (also copied, so you can paste it anywhere).', 'success');
       }
     }
+
+    // Hide header on scroll down, show on scroll up
+    (function () {
+      let lastY = window.scrollY;
+      let ticking = false;
+      function onScroll() {
+        const header = document.getElementById('app-header');
+        if (!header) return;
+        const y = Math.max(0, window.scrollY);
+        const menu = document.getElementById('dispatcher-menu');
+        const menuOpen = menu && !menu.classList.contains('hidden');
+        if (y < 80 || menuOpen) {
+          header.classList.remove('header-hidden');
+        } else if (y > lastY + 6) {
+          header.classList.add('header-hidden');
+        } else if (y < lastY - 6) {
+          header.classList.remove('header-hidden');
+        }
+        if (Math.abs(y - lastY) > 6) lastY = y;
+        ticking = false;
+      }
+      window.addEventListener('scroll', function () {
+        if (!ticking) { ticking = true; requestAnimationFrame(onScroll); }
+      }, { passive: true });
+    })();
 
     Object.assign(window, { toggleDispatcherMenu, closeDispatcherMenu, jumpToPayroll, closePayroll, shareOverflowLoads });
 
