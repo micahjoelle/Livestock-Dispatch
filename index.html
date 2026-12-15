@@ -848,6 +848,19 @@
           <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Dispatch Clipping / Notes</label>
           <textarea id="field-notes" rows="2" class="w-full rounded-xl border border-slate-300 p-2.5 text-xs"></textarea>
         </div>
+        <div class="rounded-xl border-2 border-amber-300 bg-amber-50 p-3 space-y-2">
+          <label class="block text-xs font-extrabold uppercase text-amber-900">&#128221; Private Note for the Driver</label>
+          <p class="text-[11px] font-semibold text-amber-900/80 -mt-1">Only the assigned driver sees this, on their phone.</p>
+          <textarea id="field-driver-note" rows="2" maxlength="500" placeholder="e.g. Back in on the left side of the barn" class="w-full rounded-xl border border-amber-300 bg-white p-2.5 text-sm font-semibold"></textarea>
+          <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs font-bold text-slate-800">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="radio" name="driver-note-scope" id="driver-note-once" value="once" checked /> Just this load</label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="radio" name="driver-note-scope" id="driver-note-every" value="every" /> Every load for this driver</label>
+          </div>
+          <div id="standing-note-box" class="hidden text-xs bg-white border border-amber-200 rounded-lg px-3 py-2 flex items-start justify-between gap-2">
+            <span><span class="font-extrabold text-amber-900">On every load for <span id="standing-note-driver"></span>:</span> <span id="standing-note-text" class="font-semibold text-slate-800"></span></span>
+            <button type="button" onclick="removeStandingNoteFromModal()" class="shrink-0 text-red-700 font-extrabold hover:underline cursor-pointer">Remove</button>
+          </div>
+        </div>
       </div>
       <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2">
         <button type="button" id="load-modal-delete-btn" onclick="requestDeleteLoadVerification(document.getElementById('edit-load-id').value)" class="hidden mr-auto px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold text-sm cursor-pointer">Delete Load</button>
@@ -1719,7 +1732,10 @@
         avoid_night: Boolean(drv.avoidNight),
         cutoff_time: drv.cutoffTime || '',
         pay_type: ['percent', 'deduction'].includes(drv.payType) ? drv.payType : 'hidden',
-        pay_value: Number(drv.payValue) || 0
+        pay_value: Number(drv.payValue) || 0,
+        standing_note: String(drv.standingNote || '').trim() || null,
+        one_load_per_day: Boolean(drv.oneLoadPerDay),
+        local_only: Boolean(drv.localOnly)
       };
     }
 
@@ -1734,7 +1750,10 @@
         avoidNight: Boolean(row.avoid_night),
         cutoffTime: row.cutoff_time || '',
         payType: row.pay_type || 'hidden',
-        payValue: Number(row.pay_value) || 0
+        payValue: Number(row.pay_value) || 0,
+        standingNote: row.standing_note || '',
+        oneLoadPerDay: Boolean(row.one_load_per_day),
+        localOnly: Boolean(row.local_only)
       };
     }
 
@@ -1767,7 +1786,10 @@
         // true when a dispatcher picked this driver by hand; Re-Balance leaves it alone
         driver_pinned: Boolean(load.driverPinned) && Boolean(load.driverId) && load.driverId !== OVERFLOW,
         needs_review: Boolean(load.needsReview),
-        review_note: load.needsReview ? load.reviewNote || null : null
+        review_note: load.needsReview ? load.reviewNote || null : null,
+        // Private note for the driver; driver_note_for = which driver may see it (blank = whoever has the load)
+        driver_note: String(load.driverNote || '').trim() || null,
+        driver_note_for: String(load.driverNote || '').trim() ? load.driverNoteFor || null : null
       };
     }
 
@@ -1797,7 +1819,10 @@
         paidAt: row.paid_at || null,
         driverPinned: Boolean(row.driver_pinned),
         needsReview: Boolean(row.needs_review),
-        reviewNote: row.review_note || ''
+        reviewNote: row.review_note || '',
+        driverNote: row.driver_note || '',
+        driverNoteFor: row.driver_note_for || null,
+        standingNote: row.standing_note || '' // only filled in for the driver's own portal
       };
     }
 
@@ -1894,7 +1919,7 @@
           // The PIN column is never requested
           supabase
             .from('drivers')
-            .select('id, company_id, name, phone, email, days_off, avoid_night, cutoff_time, pay_type, pay_value, created_at')
+            .select('id, company_id, name, phone, email, days_off, avoid_night, cutoff_time, pay_type, pay_value, standing_note, one_load_per_day, local_only, created_at')
             .eq('company_id', companyId)
             .order('created_at', { ascending: true }),
           // Everything not yet paid, plus paid loads from the last 8 weeks. Older paid
@@ -2408,6 +2433,9 @@
     function fairnessCost(driverId, trailer, baseline) {
       const mon = weekStartOf(trailer.date);
       const wk = driverWeekSummary(driverId, mon, baseline);
+      // One-load-a-day drivers aren't part of the even spreading: no steering good
+      // loads their way to make up for the lower pay of running fewer loads
+      if (appState.drivers.find(d => d.id === driverId)?.oneLoadPerDay) return wk.trailerLoads;
       const carry = driverCarryover(driverId, mon);
       const q = qualityOf(trailer, baseline.medianPpm);
       const payUnits = baseline.avgPay > 0 ? wk.pay / baseline.avgPay : wk.trailerLoads;
@@ -2569,6 +2597,20 @@
 
       if (driver.avoidNight && touchesNight(cand.s, cand.e)) {
         return { ok: false, reason: 'No overnight runs' };
+      }
+
+      // Driver only takes local (in-state) loads
+      if (driver.localOnly) {
+        const away = window.__modMath.outOfStateLabel ? window.__modMath.outOfStateLabel(candidateLoad) : '';
+        if (away) return { ok: false, reason: `${driver.name} only takes local loads (this one goes to ${away})`, driverRule: true };
+      }
+
+      // Driver only takes one load a day (the other half of the same split trailer doesn't count)
+      if (driver.oneLoadPerDay) {
+        const sameDay = existingLoadsForDriver.find(
+          o => o.id !== candidateLoad.id && !o.paidAt && o.date === candidateLoad.date && !window.__modMath.isSplitPartner(o, candidateLoad)
+        );
+        if (sameDay) return { ok: false, reason: `${driver.name} only takes one load a day and already has one on ${formatDisplayDateB(candidateLoad.date)}`, driverRule: true };
       }
 
       if (driver.cutoffTime) {
@@ -4585,6 +4627,13 @@
                 const c = window.__modMath.cullInfo(load);
                 return c ? `<span class="bg-red-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">&#9888; Culls${c.count ? ` (${c.count})` : ''}</span>` : '';
               })()}
+              ${(() => {
+                const drv = load.driverId && load.driverId !== OVERFLOW ? appState.drivers.find(d => d.id === load.driverId) : null;
+                const once = load.driverNote && (!load.driverNoteFor || load.driverNoteFor === load.driverId) ? load.driverNote : '';
+                const every = drv && drv.standingNote ? drv.standingNote : '';
+                const text = [once, every ? `Every load: ${every}` : ''].filter(Boolean).join(' | ');
+                return text ? `<span title="${escapeHtml(text)}" class="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black px-2 py-0.5 rounded-full">&#128221; Driver note</span>` : '';
+              })()}
               ${
                 load.splitTag
                   ? `<span class="bg-purple-100 text-purple-900 border border-purple-300 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">SPLIT LOAD (${escapeHtml(load.splitTag)})</span>`
@@ -5734,6 +5783,18 @@
                 </div>`
               : ''
           }
+          ${(() => {
+            const notes = [
+              load.driverNote ? `<div class="whitespace-pre-line">${escapeHtml(load.driverNote)}</div>` : '',
+              load.standingNote ? `<div class="whitespace-pre-line">${escapeHtml(load.standingNote)}</div>` : ''
+            ].filter(Boolean);
+            return notes.length
+              ? `<div class="bg-amber-100 border-2 border-amber-400 text-amber-950 rounded-xl px-4 py-3 space-y-1.5">
+                  <div class="font-black text-xs uppercase tracking-wide">&#128221; Note from dispatch</div>
+                  <div class="text-sm font-bold space-y-1">${notes.join('')}</div>
+                </div>`
+              : '';
+          })()}
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="bg-haul-navy text-white text-xs font-black px-3 py-1 rounded-lg">Move #${escapeHtml(load.moveNumber || 'N/A')}</span>
@@ -7181,6 +7242,9 @@
       setVal('field-miles', existing ? existing.miles : 65);
       setVal('field-custom-pay', existing && existing.customPay ? existing.customPay : '');
       setVal('field-notes', existing ? existing.rawClipping : '');
+      setVal('field-driver-note', existing ? existing.driverNote || '' : '');
+      document.getElementById('driver-note-once').checked = true;
+      refreshStandingNoteBox();
       document.getElementById('field-remember-farm-rate').checked = false;
       onModalFarmOrMilesChange();
       document.getElementById('load-modal').classList.remove('hidden');
@@ -7188,6 +7252,30 @@
 
     function closeLoadModal() {
       document.getElementById('load-modal').classList.add('hidden');
+    }
+
+    // Shows the "every load" note of the driver picked in the load form
+    function refreshStandingNoteBox() {
+      const drv = findDriver(val('field-driver'));
+      const box = document.getElementById('standing-note-box');
+      if (!box) return;
+      const note = drv ? String(drv.standingNote || '').trim() : '';
+      box.classList.toggle('hidden', !note);
+      document.getElementById('standing-note-driver').textContent = drv ? drv.name : '';
+      document.getElementById('standing-note-text').textContent = note;
+    }
+    document.addEventListener('change', e => {
+      if (e.target && e.target.id === 'field-driver') refreshStandingNoteBox();
+    });
+
+    async function removeStandingNoteFromModal() {
+      if (!requireDispatcher()) return;
+      const drv = findDriver(val('field-driver'));
+      if (!drv) return;
+      drv.standingNote = '';
+      refreshStandingNoteBox();
+      renderDispatcherDashboard();
+      if (await saveDrivers([drv])) showToast(`Removed the every-load note for ${drv.name}.`, 'info');
     }
 
     function onModalFarmOrMilesChange() {
@@ -7452,8 +7540,31 @@
         published: existingLoad ? Boolean(existingLoad.published) : false,
         completed: existingLoad ? Boolean(existingLoad.completed) : false,
         completedAt: existingLoad ? existingLoad.completedAt || null : null,
-        paidAt: existingLoad ? existingLoad.paidAt || null : null
+        paidAt: existingLoad ? existingLoad.paidAt || null : null,
+        needsReview: existingLoad ? Boolean(existingLoad.needsReview) : false,
+        reviewNote: existingLoad ? existingLoad.reviewNote || '' : '',
+        driverNote: existingLoad ? existingLoad.driverNote || '' : '',
+        driverNoteFor: existingLoad ? existingLoad.driverNoteFor || null : null
       };
+
+      // Private driver note: just this load, or every load for the picked driver
+      const noteText = val('field-driver-note').trim();
+      const noteEvery = document.getElementById('driver-note-every')?.checked;
+      let standingDriver = null;
+      if (noteEvery && noteText) {
+        standingDriver = findDriver(loadObj.driverId);
+        if (!standingDriver) {
+          showToast('Pick a driver first to give them a note on every load.', 'error');
+          return;
+        }
+        standingDriver.standingNote = noteText;
+        loadObj.driverNote = '';
+        loadObj.driverNoteFor = null;
+      } else {
+        loadObj.driverNote = noteText;
+        // Only the driver it's written for sees it; unassigned = whoever gets the load
+        loadObj.driverNoteFor = noteText && loadObj.driverId && loadObj.driverId !== OVERFLOW ? loadObj.driverId : null;
+      }
 
       let changed = [loadObj];
       if (existingLoad) {
@@ -7495,8 +7606,12 @@
       let timeOffWarning = '';
       if (driverChoice !== 'AUTO' && driverChoice !== OVERFLOW && !loadObj.completed) {
         const drv = findDriver(loadObj.driverId);
-        const check = drv ? checkDriverEligibilityForLoad(drv, loadObj, []) : null;
-        if (check && !check.ok && check.timeOff) timeOffWarning = check.reason;
+        const drvLoads = appState.loads.filter(l => l.driverId === loadObj.driverId && l.id !== loadObj.id && !l.paidAt);
+        const check = drv ? checkDriverEligibilityForLoad(drv, loadObj, drvLoads) : null;
+        if (check && !check.ok && (check.timeOff || check.driverRule)) timeOffWarning = check.reason;
+      }
+      if (standingDriver && (await saveDrivers([standingDriver]))) {
+        showToast(`${standingDriver.name} will see this note on every load.`, 'success');
       }
       if (await saveLoads(changed)) {
         const assignedTo = findDriver(loadObj.driverId)?.name;
@@ -7582,6 +7697,14 @@
               <input type="checkbox" data-id="${id}" ${drv.avoidNight ? 'checked' : ''} onchange="toggleDriverNightRule(this.dataset.id, this.checked)" />
               <span>Avoid Overnight Runs</span>
             </label>
+            <label class="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer" title="Never gets 2 loads on the same day, and is left out of the even pay spreading">
+              <input type="checkbox" data-id="${id}" ${drv.oneLoadPerDay ? 'checked' : ''} onchange="toggleDriverRule(this.dataset.id, 'oneLoadPerDay', this.checked)" />
+              <span>Only 1 Load a Day</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer" title="Only gets loads that stay in Pennsylvania">
+              <input type="checkbox" data-id="${id}" ${drv.localOnly ? 'checked' : ''} onchange="toggleDriverRule(this.dataset.id, 'localOnly', this.checked)" />
+              <span>Local Loads Only</span>
+            </label>
             <div class="flex items-center gap-1.5">
               <span class="font-bold text-slate-700">Back-By Cutoff:</span>
               <input type="time" data-id="${id}" value="${escapeHtml(drv.cutoffTime || '')}" onchange="updateDriverCutoff(this.dataset.id, this.value)" class="rounded-lg border border-slate-300 px-2 py-1 font-bold" />
@@ -7653,6 +7776,17 @@
       drv.daysOff = days.includes(dayName) ? days.filter(d => d !== dayName) : [...days, dayName];
       renderRosterDriversList();
       await saveDrivers([drv]);
+    }
+
+    async function toggleDriverRule(driverId, rule, checked) {
+      if (!requireDispatcher()) return;
+      const drv = findDriver(driverId);
+      if (!drv || !['oneLoadPerDay', 'localOnly'].includes(rule)) return;
+      drv[rule] = Boolean(checked);
+      if (await saveDrivers([drv])) {
+        const what = rule === 'oneLoadPerDay' ? 'one load a day' : 'local loads only';
+        showToast(checked ? `${drv.name}: ${what}. Auto-assign will follow this from now on.` : `${drv.name}: no longer limited to ${what}.`, 'success');
+      }
     }
 
     async function toggleDriverNightRule(driverId, checked) {
@@ -7989,6 +8123,8 @@
       closeSettingsModal,
       saveSettingsFromModal,
       undoLastAction,
+      removeStandingNoteFromModal,
+      toggleDriverRule,
       toggleDriverMenu,
       closeDriverMenu,
       openTimeOffModal,
