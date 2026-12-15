@@ -4,6 +4,106 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Livestock Hauling Dispatch &amp; Driver Portal</title>
+  <script>
+    // Date search boxes next to every calendar: understands 12/8, 12/8/26, 2026-12-08,
+    // Dec 8, December 8 2025, 8 Dec, today, yesterday, tomorrow, monday, last week, next week.
+    (function () {
+      var MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+      var DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+      function iso(d) {
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      }
+      function valid(y, m, d) {
+        var dt = new Date(y, m, d);
+        return dt.getFullYear() === y && dt.getMonth() === m && dt.getDate() === d ? dt : null;
+      }
+      // No year typed: the next 60 days count as coming up; anything else is the most recent one that has passed
+      function nearestYear(m, d) {
+        var now = new Date();
+        var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        var soon = new Date(today);
+        soon.setDate(soon.getDate() + 60);
+        var best = null;
+        [now.getFullYear() + 1, now.getFullYear(), now.getFullYear() - 1].forEach(function (y) {
+          var dt = valid(y, m, d);
+          if (dt && dt <= soon && !best) best = dt;
+        });
+        return best;
+      }
+      function fullYear(y) {
+        y = Number(y);
+        return y < 100 ? 2000 + y : y;
+      }
+      function parseDateSearch(text) {
+        var t = String(text || '').trim().toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g, '$1').replace(/,/g, ' ').replace(/\s+/g, ' ');
+        if (!t) return '';
+        var now = new Date();
+        var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        var add = function (n) {
+          var d = new Date(today);
+          d.setDate(d.getDate() + n);
+          return iso(d);
+        };
+        if (t === 'today' || t === 'now') return iso(today);
+        if (t === 'yesterday') return add(-1);
+        if (t === 'tomorrow') return add(1);
+        if (t === 'last week') return add(-7);
+        if (t === 'next week') return add(7);
+        var m;
+        if ((m = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/))) {
+          var a = valid(+m[1], +m[2] - 1, +m[3]);
+          return a ? iso(a) : '';
+        }
+        if ((m = t.match(/^(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2,4}))?$/))) {
+          var b = m[3] ? valid(fullYear(m[3]), +m[1] - 1, +m[2]) : nearestYear(+m[1] - 1, +m[2]);
+          return b ? iso(b) : '';
+        }
+        var monthIdx = function (w) {
+          return MONTHS.indexOf(String(w).slice(0, 3));
+        };
+        if ((m = t.match(/^([a-z]+)\.? (\d{1,2})(?: (\d{2,4}))?$/)) && monthIdx(m[1]) >= 0) {
+          var c = m[3] ? valid(fullYear(m[3]), monthIdx(m[1]), +m[2]) : nearestYear(monthIdx(m[1]), +m[2]);
+          return c ? iso(c) : '';
+        }
+        if ((m = t.match(/^(\d{1,2}) ([a-z]+)\.?(?: (\d{2,4}))?$/)) && monthIdx(m[2]) >= 0) {
+          var e = m[3] ? valid(fullYear(m[3]), monthIdx(m[2]), +m[1]) : nearestYear(monthIdx(m[2]), +m[1]);
+          return e ? iso(e) : '';
+        }
+        // A month alone, e.g. "march" = the 1st of that month
+        if (/^[a-z]+$/.test(t) && monthIdx(t) >= 0 && t.length >= 3 && DAYS.indexOf(t.slice(0, 3)) < 0) {
+          var f = nearestYear(monthIdx(t), 1);
+          return f ? iso(f) : '';
+        }
+        // A weekday name = that day in the current week (Mon-Sun)
+        var last = /^last /.test(t);
+        var next = /^next /.test(t);
+        var dayWord = t.replace(/^(last|next|this) /, '');
+        var di = DAYS.indexOf(dayWord.slice(0, 3));
+        if (di >= 0 && /^[a-z]+$/.test(dayWord)) {
+          var monOffset = (today.getDay() + 6) % 7;
+          var target = (di + 6) % 7;
+          return add(target - monOffset + (last ? -7 : next ? 7 : 0));
+        }
+        return '';
+      }
+      window.__parseDateSearch = parseDateSearch;
+      // Called by the little search forms: reads the box, then hands the date to the calendar
+      window.dateSearchGo = function (form, handlerName) {
+        var input = form.querySelector('input');
+        var found = parseDateSearch(input && input.value);
+        var toast = window.__modMath && window.__modMath.showToast;
+        if (!found) {
+          if (toast) toast('Could not read that date. Try 12/8, 12/8/25, Dec 8 or "last week".', 'error');
+          return;
+        }
+        if (typeof window[handlerName] === 'function') window[handlerName](found);
+        if (input) {
+          input.value = '';
+          input.blur();
+        }
+      };
+    })();
+  </script>
   <!-- Phone app (Add to Home Screen) -->
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#0f172a" />
@@ -607,6 +707,10 @@
           <button type="button" onclick="shiftDriverWeek(-1)" class="bg-white/10 hover:bg-white/20 px-2.5 py-1.5 rounded-lg cursor-pointer">&larr; Prev</button>
           <button type="button" onclick="resetDriverWeek()" class="bg-white/10 hover:bg-white/20 px-2.5 py-1.5 rounded-lg cursor-pointer">This Week</button>
           <button type="button" onclick="shiftDriverWeek(1)" class="bg-white/10 hover:bg-white/20 px-2.5 py-1.5 rounded-lg cursor-pointer">Next &rarr;</button>
+          <form onsubmit="event.preventDefault(); dateSearchGo(this, 'jumpDriverWeekTo')" class="inline-flex items-center gap-1 " title="Type a date: 12/8, Dec 8, 12/8/25, yesterday, last week">
+              <input type="search" enterkeyhint="go" autocomplete="off" placeholder="&#128269; Search date" class="w-32 rounded-lg bg-white/15 text-white placeholder-white/60 border border-white/25 px-2.5 py-1.5 text-xs font-bold focus:outline-none focus:bg-white/25" />
+              <button type="submit" class="rounded-lg bg-white/20 hover:bg-white/30 text-white px-2 py-1.5 text-xs font-extrabold cursor-pointer">Go</button>
+            </form>
           <button type="button" onclick="printDriverWeek()" class="bg-haul-amber hover:bg-haul-amberHover text-slate-950 px-2.5 py-1.5 rounded-lg cursor-pointer">Print Week</button>
           <button type="button" onclick="selectDriverFilter('ALL')" class="bg-white/10 hover:bg-white/20 px-2.5 py-1.5 rounded-lg cursor-pointer">Close</button>
         </div>
@@ -701,6 +805,10 @@
             &#128197; Pick week
             <input type="date" onchange="pickPayWeekFromDate(this.value); this.value=''" class="absolute inset-0 opacity-0 cursor-pointer" />
           </label>
+          <form onsubmit="event.preventDefault(); dateSearchGo(this, 'pickPayWeekFromDate')" class="inline-flex items-center gap-1 " title="Type a date: 12/8, Dec 8, 12/8/25, yesterday, last week">
+              <input type="search" enterkeyhint="go" autocomplete="off" placeholder="&#128269; Search date" class="w-32 rounded-lg bg-white/15 text-white placeholder-white/60 border border-white/25 px-2.5 py-1.5 text-xs font-bold focus:outline-none focus:bg-white/25" />
+              <button type="submit" class="rounded-lg bg-white/20 hover:bg-white/30 text-white px-2 py-1.5 text-xs font-extrabold cursor-pointer">Go</button>
+            </form>
           <button
             type="button"
             onclick="printDriverPayrollSheet()"
@@ -1196,6 +1304,10 @@
               &#128197; Pick
               <input type="date" onchange="analyticsPickDate(this.value); this.value=''" class="absolute inset-0 opacity-0 cursor-pointer" />
             </label>
+            <form onsubmit="event.preventDefault(); dateSearchGo(this, 'analyticsPickDate')" class="inline-flex items-center gap-1 " title="Type a date: 12/8, Dec 8, 12/8/25, yesterday, last week">
+              <input type="search" enterkeyhint="go" autocomplete="off" placeholder="&#128269; Search date" class="w-32 rounded-lg bg-white text-slate-900 placeholder-slate-400 border border-slate-300 px-2.5 py-1.5 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-amber-300" />
+              <button type="submit" class="rounded-lg bg-slate-800 hover:bg-slate-700 text-white px-2 py-1.5 text-xs font-extrabold cursor-pointer">Go</button>
+            </form>
           </div>
         </div>
         <div id="analytics-loading" class="hidden text-xs font-bold text-slate-500">Loading older loads&hellip;</div>
@@ -1238,6 +1350,12 @@
             </label>
           </span>
           <button type="button" id="history-next-btn" onclick="historyShiftMonth(1)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-extrabold text-sm cursor-pointer disabled:opacity-40">&rarr;</button>
+        </div>
+        <div class="flex justify-center">
+            <form onsubmit="event.preventDefault(); dateSearchGo(this, 'historyPickDate')" class="inline-flex items-center gap-1 " title="Type a date: 12/8, Dec 8, 12/8/25, yesterday, last week">
+              <input type="search" enterkeyhint="go" autocomplete="off" placeholder="&#128269; Search date" class="w-32 rounded-lg bg-white text-slate-900 placeholder-slate-400 border border-slate-300 px-2.5 py-1.5 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-amber-300" />
+              <button type="submit" class="rounded-lg bg-slate-800 hover:bg-slate-700 text-white px-2 py-1.5 text-xs font-extrabold cursor-pointer">Go</button>
+            </form>
         </div>
         <div id="history-calendar" class="space-y-1"></div>
         <div id="history-week-detail"></div>
@@ -5883,6 +6001,8 @@
     function jumpDriverWeekTo(iso) {
       uiState.weekStartIso = mondayOfIso(iso);
       renderDriverWeekView();
+      // An older week may need its paid loads downloaded first
+      window.__modStore.ensureLoadsSince?.(mondayOfIso(iso)).then(() => renderDriverWeekView());
     }
 
     function printDriverWeek() {
@@ -7182,6 +7302,20 @@
       renderTimeOffCalendar();
       document.getElementById('time-off-editor').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
+
+    // Search box on the driver calendar: past days can't be requested off
+    function timeOffSearchDay(iso) {
+      if (iso < todayLocalIso()) {
+        showToast('That day has already passed. Pick today or a day in the future.', 'error');
+        return;
+      }
+      timeOffSelectDay(iso);
+    }
+    window.timeOffSearchDay = timeOffSearchDay;
+    window.setLoadFormDate = iso => {
+      const el = document.getElementById('field-date');
+      if (el) el.value = iso;
+    };
 
     function timeOffPickKind(kind) {
       timeOffUi.kind = kind;
