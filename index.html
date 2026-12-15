@@ -169,7 +169,7 @@
               &#9888; Unassigned / Overflow Loads
               <span id="menu-overflow-count" class="ml-auto bg-slate-200 text-slate-700 text-[11px] font-black px-2 py-0.5 rounded-full">0</span>
             </button>
-            <button type="button" onclick="closeDispatcherMenu(); jumpToPayroll()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128424; Driver Pay &amp; Print Pay Sheets</button>
+            <button type="button" onclick="closeDispatcherMenu(); jumpToPayroll()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128424; Driver Pay &amp; Print Pay Sheets <span id="menu-pay-past-count" title="Completed loads from earlier weeks that are still unpaid" class="hidden ml-auto bg-red-600 text-white text-[11px] font-black px-2 py-0.5 rounded-full">0</span></button>
             <div class="my-1 border-t border-slate-200"></div>
             <button type="button" onclick="closeDispatcherMenu(); openRosterModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128666; Drivers &amp; Availability</button>
             <button type="button" onclick="closeDispatcherMenu(); openPayAnalytics()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128202; Pay Analytics</button>
@@ -684,6 +684,14 @@
           >
             <option value="ALL" class="text-slate-900">All Drivers</option>
           </select>
+          <select
+            id="payroll-week-filter"
+            onchange="renderCompletedPayrollSection()"
+            title="Pick a week, e.g. last week, to see and pay just those loads"
+            class="rounded-xl bg-white/15 text-white border border-white/25 px-3 py-2 text-xs font-bold focus:outline-none"
+          >
+            <option value="ALL" class="text-slate-900">All Weeks</option>
+          </select>
           <button
             type="button"
             onclick="printDriverPayrollSheet()"
@@ -693,10 +701,11 @@
           </button>
           <button
             type="button"
+            id="payroll-mark-paid-btn"
             onclick="requestMarkPaidVerification()"
             class="bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs sm:text-sm px-4 py-2 rounded-xl border border-white/25 transition cursor-pointer"
           >
-            Mark Paid
+            Mark Everyone Paid
           </button>
         </div>
       </div>
@@ -850,14 +859,14 @@
         </div>
         <div class="rounded-xl border-2 border-amber-300 bg-amber-50 p-3 space-y-2">
           <label class="block text-xs font-extrabold uppercase text-amber-900">&#128221; Private Note for the Driver</label>
-          <p class="text-[11px] font-semibold text-amber-900/80 -mt-1">Only the assigned driver sees this, on their phone.</p>
+          <p class="text-[11px] font-semibold text-amber-900/80 -mt-1">"Just this load": only the assigned driver sees it. "Every load from this farm": stays with the farm, so whoever hauls from it sees it.</p>
           <textarea id="field-driver-note" rows="2" maxlength="500" placeholder="e.g. Back in on the left side of the barn" class="w-full rounded-xl border border-amber-300 bg-white p-2.5 text-sm font-semibold"></textarea>
           <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs font-bold text-slate-800">
             <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="radio" name="driver-note-scope" id="driver-note-once" value="once" checked /> Just this load</label>
-            <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="radio" name="driver-note-scope" id="driver-note-every" value="every" /> Every load for this driver</label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="radio" name="driver-note-scope" id="driver-note-every" value="every" /> Every load from this farm (any driver)</label>
           </div>
           <div id="standing-note-box" class="hidden text-xs bg-white border border-amber-200 rounded-lg px-3 py-2 flex items-start justify-between gap-2">
-            <span><span class="font-extrabold text-amber-900">On every load for <span id="standing-note-driver"></span>:</span> <span id="standing-note-text" class="font-semibold text-slate-800"></span></span>
+            <span><span class="font-extrabold text-amber-900">On every load from <span id="standing-note-driver"></span>:</span> <span id="standing-note-text" class="font-semibold text-slate-800"></span></span>
             <button type="button" onclick="removeStandingNoteFromModal()" class="shrink-0 text-red-700 font-extrabold hover:underline cursor-pointer">Remove</button>
           </div>
         </div>
@@ -1076,6 +1085,25 @@
           <button type="button" onclick="saveFarmNoteFromModal()" class="flex-[2] bg-amber-600 hover:bg-amber-700 text-white font-extrabold py-3 rounded-xl cursor-pointer">Save Note</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Dispatcher PIN check (e.g. moving a completed load) -->
+  <div id="pin-check-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between">
+        <h3 class="font-extrabold text-lg">&#128274; Dispatcher PIN Needed</h3>
+        <button type="button" onclick="resolvePinCheck(false)" aria-label="Close" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <form class="p-5 space-y-3" onsubmit="event.preventDefault(); submitPinCheck()">
+        <p id="pin-check-message" class="text-sm font-semibold text-slate-700"></p>
+        <input type="password" id="pin-check-input" inputmode="numeric" autocomplete="off" placeholder="Dispatcher PIN" class="w-full rounded-xl border-2 border-slate-300 px-3 py-2.5 text-lg font-black tracking-widest text-center" />
+        <p id="pin-check-error" class="hidden text-sm font-bold text-red-700">Wrong PIN. Try again.</p>
+        <div class="flex gap-2">
+          <button type="button" onclick="resolvePinCheck(false)" class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 font-bold cursor-pointer">Cancel</button>
+          <button type="submit" id="pin-check-submit" class="flex-1 bg-haul-amber hover:bg-haul-amberHover text-white font-extrabold py-2.5 rounded-xl cursor-pointer">Confirm</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -1570,6 +1598,7 @@
       farmPayRates: {},
       farmLocations: {},       // farm key -> { name, address, lat, lng }
       farmNotes: {},           // farm key -> { note, farmName, updatedByName, updatedAt } (shared with drivers)
+      farmDispatchNotes: {},   // farm key -> { note, farmName } dispatcher note shown on every load from the farm
       driverWeekStats: [],     // saved weekly totals per driver (fairness history)
       drivers: [],
       timeOff: [],             // driver requests: { driverId, day, kind: 'off'|'backby', backBy, note }
@@ -1640,6 +1669,7 @@
         farmPayRates: {},
         farmLocations: {},
         farmNotes: {},
+        farmDispatchNotes: {},
         driverWeekStats: [],
         drivers: [],
         timeOff: [],
@@ -1788,6 +1818,7 @@
         needs_review: Boolean(load.needsReview),
         review_note: load.needsReview ? load.reviewNote || null : null,
         // Private note for the driver; driver_note_for = which driver may see it (blank = whoever has the load)
+        pay_hold: Boolean(load.payHold),
         driver_note: String(load.driverNote || '').trim() || null,
         driver_note_for: String(load.driverNote || '').trim() ? load.driverNoteFor || null : null
       };
@@ -1820,7 +1851,9 @@
         driverPinned: Boolean(row.driver_pinned),
         needsReview: Boolean(row.needs_review),
         reviewNote: row.review_note || '',
+        payHold: Boolean(row.pay_hold),
         driverNote: row.driver_note || '',
+        farmDispatchNote: row.farm_dispatch_note || '',
         driverNoteFor: row.driver_note_for || null,
         standingNote: row.standing_note || '' // only filled in for the driver's own portal
       };
@@ -1897,6 +1930,26 @@
       return { error };
     }
 
+    // Dispatcher note that stays with a farm: whichever driver hauls from it sees it
+    export async function saveFarmDispatchNote(farmName, note) {
+      const key = normalizeFarmKey(farmName);
+      if (!appState.companyId || !key) throw new Error('Type the pickup farm first.');
+      const row = { company_id: appState.companyId, farm_key: key, farm_name: String(farmName || '').trim(), note: String(note || '').trim(), updated_at: new Date().toISOString() };
+      const { error } = await supabase.from('farm_dispatch_notes').upsert(row, { onConflict: 'company_id,farm_key' });
+      if (error) throw error;
+      appState.farmDispatchNotes[key] = { note: row.note, farmName: row.farm_name };
+    }
+    export async function deleteFarmDispatchNote(farmName) {
+      const key = normalizeFarmKey(farmName);
+      if (!appState.companyId || !key) return;
+      const { error } = await supabase.from('farm_dispatch_notes').delete().eq('company_id', appState.companyId).eq('farm_key', key);
+      if (error) throw error;
+      delete appState.farmDispatchNotes[key];
+    }
+    export function getFarmDispatchNote(farmName) {
+      return appState.farmDispatchNotes?.[normalizeFarmKey(farmName)]?.note || '';
+    }
+
     export async function deleteFarmNote(farmName) {
       const key = normalizeFarmKey(farmName);
       if (!appState.companyId || !key) return { error: null };
@@ -1914,7 +1967,7 @@
       const seq = ++fetchSeq;
 
       try {
-        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes, timeOffRes] = await Promise.all([
+        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes, timeOffRes, farmDispNoteRes] = await Promise.all([
           supabase.from('companies').select('id, name').eq('id', companyId).maybeSingle(),
           // The PIN column is never requested
           supabase
@@ -1956,7 +2009,10 @@
             .from('driver_time_off')
             .select('driver_id, day, kind, back_by, note')
             .eq('company_id', companyId)
-            .gte('day', new Date(Date.now() - 1000 * 60 * 60 * 24 * 14).toISOString().slice(0, 10))
+            .gte('day', new Date(Date.now() - 1000 * 60 * 60 * 24 * 14).toISOString().slice(0, 10)),
+          isStaff()
+            ? supabase.from('farm_dispatch_notes').select('farm_key, farm_name, note').eq('company_id', companyId)
+            : Promise.resolve({ data: null, error: null })
         ]);
 
         if (compRes.error) throw compRes.error;
@@ -1976,6 +2032,13 @@
           appState.rates = { ...DEFAULT_RATES, ...(paySet.rates || {}) };
         }
         appState.drivers = (drvRes.data || []).map(mapDbRowToDriver);
+        if (farmDispNoteRes && !farmDispNoteRes.error && Array.isArray(farmDispNoteRes.data)) {
+          const map = {};
+          farmDispNoteRes.data.forEach(r => {
+            map[r.farm_key] = { note: r.note || '', farmName: r.farm_name || '' };
+          });
+          appState.farmDispatchNotes = map;
+        }
         if (timeOffRes && !timeOffRes.error && Array.isArray(timeOffRes.data)) {
           appState.timeOff = timeOffRes.data.map(r => ({
             driverId: r.driver_id,
@@ -2259,6 +2322,7 @@
         .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_notes', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_load_pings', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_time_off', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'farm_dispatch_notes', filter: `company_id=eq.${companyId}` }, scheduleRefetch)
         .subscribe(status => {
           if (status === 'SUBSCRIBED') updateSyncIndicator('Live Synced', 'bg-emerald-400');
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') updateSyncIndicator('Live Updates Paused', 'bg-amber-400');
@@ -2286,6 +2350,9 @@
     }
 
     window.__modStore = {
+      saveFarmDispatchNote,
+      deleteFarmDispatchNote,
+      getFarmDispatchNote,
       saveTimeOffRequest,
       deleteTimeOffRequest,
       getTimeOffRequest,
@@ -4262,7 +4329,8 @@
       escapeHtml,
       sumLoadPay,
       loadPayLabel,
-      outOfStateLabel
+      outOfStateLabel,
+      todayLocalIso
     } = window.__modMath;
     const { appState, uiState, OVERFLOW } = window.__modStore;
 
@@ -4628,10 +4696,9 @@
                 return c ? `<span class="bg-red-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">&#9888; Culls${c.count ? ` (${c.count})` : ''}</span>` : '';
               })()}
               ${(() => {
-                const drv = load.driverId && load.driverId !== OVERFLOW ? appState.drivers.find(d => d.id === load.driverId) : null;
                 const once = load.driverNote && (!load.driverNoteFor || load.driverNoteFor === load.driverId) ? load.driverNote : '';
-                const every = drv && drv.standingNote ? drv.standingNote : '';
-                const text = [once, every ? `Every load: ${every}` : ''].filter(Boolean).join(' | ');
+                const every = window.__modStore.getFarmDispatchNote ? window.__modStore.getFarmDispatchNote(load.pickupFarm) : '';
+                const text = [once, every ? `Every load from this farm: ${every}` : ''].filter(Boolean).join(' | ');
                 return text ? `<span title="${escapeHtml(text)}" class="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black px-2 py-0.5 rounded-full">&#128221; Driver note</span>` : '';
               })()}
               ${
@@ -4732,11 +4799,120 @@
     }
 
     // Completed loads that haven't been marked paid yet, optionally for one driver.
-    export function getUnpaidCompletedLoads(driverId = 'ALL') {
-      return appState.loads.filter(l => l.completed && !l.paidAt && (driverId === 'ALL' || l.driverId === driverId));
+    // Monday of the week a date falls in (YYYY-MM-DD)
+    function payWeekOf(iso) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+      if (!m) return '';
+      const d = new Date(+m[1], +m[2] - 1, +m[3]);
+      d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    function payWeekLabel(mondayIso) {
+      const [y, mo, d] = mondayIso.split('-').map(Number);
+      const start = new Date(y, mo - 1, d);
+      const end = new Date(y, mo - 1, d + 6);
+      const f = dt => dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const thisWeek = payWeekOf(todayLocalIso());
+      const lastWeekDate = new Date(...thisWeek.split('-').map((n, i) => (i === 1 ? Number(n) - 1 : Number(n))));
+      lastWeekDate.setDate(lastWeekDate.getDate() - 7);
+      const lastWeek = payWeekOf(
+        `${lastWeekDate.getFullYear()}-${String(lastWeekDate.getMonth() + 1).padStart(2, '0')}-${String(lastWeekDate.getDate()).padStart(2, '0')}`
+      );
+      const tag = mondayIso === thisWeek ? ' (this week)' : mondayIso === lastWeek ? ' (last week)' : '';
+      return `Week of ${f(start)} - ${f(end)}${tag}`;
+    }
+    const selectedPayWeek = () => document.getElementById('payroll-week-filter')?.value || 'ALL';
+
+    // Unpaid completed loads (not on hold) from weeks before this one
+    // Loads marked paid in the last 14 days, so a mistake can be undone (with the PIN)
+    const RECENT_PAID_DAYS = 14;
+    function appendRecentlyPaid(container, driverId) {
+      if (!container || container.querySelector('[data-recent-paid]')) return;
+      const since = Date.now() - RECENT_PAID_DAYS * 24 * 60 * 60 * 1000;
+      const recent = appState.loads
+        .filter(l => l.paidAt && new Date(l.paidAt).getTime() >= since && (driverId === 'ALL' || l.driverId === driverId))
+        .sort((a, b) => String(b.paidAt).localeCompare(String(a.paidAt)) || (b.date || '').localeCompare(a.date || ''));
+      if (!recent.length) return;
+      const name = id => appState.drivers.find(d => d.id === id)?.name || 'Removed driver';
+      const el = document.createElement('details');
+      el.setAttribute('data-recent-paid', '1');
+      el.className = 'no-print border border-slate-200 rounded-2xl overflow-hidden';
+      el.innerHTML = `
+        <summary class="bg-slate-50 px-4 py-3 font-extrabold text-sm text-slate-700 cursor-pointer">Recently marked paid (last ${RECENT_PAID_DAYS} days): ${recent.length} load${recent.length === 1 ? '' : 's'}. Paid one by mistake? Open this.</summary>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 border-y border-slate-200 text-slate-500 uppercase font-extrabold">
+              <tr><th class="py-2 px-3">Driver</th><th class="py-2 px-3">Date</th><th class="py-2 px-3">Move #</th><th class="py-2 px-3">Farm &rarr; Drop-Off</th><th class="py-2 px-3 text-right">Pay</th><th class="py-2 px-3">Marked paid</th><th class="py-2 px-3"></th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200">
+              ${recent
+                .map(
+                  l => `<tr>
+                <td class="py-2 px-3 font-bold">${escapeHtml(name(l.driverId))}</td>
+                <td class="py-2 px-3 font-bold">${escapeHtml(formatDisplayDate(l.date))}</td>
+                <td class="py-2 px-3 font-extrabold">#${escapeHtml(l.moveNumber || 'N/A')} ${l.splitTag ? `(${escapeHtml(l.splitTag)})` : ''}</td>
+                <td class="py-2 px-3">${escapeHtml(l.pickupFarm)} &rarr; ${escapeHtml(l.destination)}</td>
+                <td class="py-2 px-3 text-right font-extrabold text-emerald-800">${loadPayLabel(l, appState.loads)}</td>
+                <td class="py-2 px-3 text-slate-600 font-semibold">${escapeHtml(new Date(l.paidAt).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' }))}</td>
+                <td class="py-2 px-3"><button type="button" data-id="${escapeHtml(l.id)}" onclick="markLoadUnpaid(this.dataset.id)" class="px-2 py-1 rounded-md bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold cursor-pointer">&#128274; Mark Unpaid</button></td>
+              </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>`;
+      container.appendChild(el);
+    }
+
+    export function pastWeekUnpaidCount() {
+      const thisWeek = payWeekOf(todayLocalIso());
+      return appState.loads.filter(l => l.completed && !l.paidAt && payWeekOf(l.date) && payWeekOf(l.date) < thisWeek).length;
+    }
+
+    // One chip per week with unpaid loads; earlier weeks show a red count
+    function payWeekChipsHtml(selected) {
+      const unpaid = getUnpaidCompletedLoads('ALL', 'ALL');
+      const thisWeek = payWeekOf(todayLocalIso());
+      const counts = {};
+      unpaid.forEach(l => {
+        const w = payWeekOf(l.date);
+        if (w) counts[w] = (counts[w] || 0) + 1;
+      });
+      const weeks = Object.keys(counts).sort().reverse();
+      if (!weeks.length) return '';
+      const chip = (value, label, count, past) => `
+        <button type="button" onclick="pickPayWeek('${value}')" class="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold border-2 cursor-pointer ${
+          selected === value ? 'bg-haul-navy text-white border-haul-navy' : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+        }">${escapeHtml(label)}${
+          count ? `<span class="min-w-[1.25rem] h-5 px-1 rounded-full ${past ? 'bg-red-600' : 'bg-slate-500'} text-white text-[11px] font-black inline-flex items-center justify-center">${count}</span>` : ''
+        }</button>`;
+      return `<div class="no-print flex flex-wrap items-center gap-2">
+        <span class="text-xs font-extrabold text-slate-500 uppercase">Unpaid by week:</span>
+        ${chip('ALL', 'All Weeks', 0, false)}
+        ${weeks.map(w => chip(w, payWeekLabel(w).replace('Week of ', ''), counts[w], w < thisWeek)).join('')}
+      </div>`;
+    }
+    function pickPayWeek(w) {
+      const sel = document.getElementById('payroll-week-filter');
+      if (sel) sel.value = w;
+      renderCompletedPayrollSection();
+    }
+    window.pickPayWeek = pickPayWeek;
+    window.__payWeekOf = payWeekOf;
+
+    export function getUnpaidCompletedLoads(driverId = 'ALL', week = 'ALL') {
+      return appState.loads.filter(
+        l => l.completed && !l.paidAt && (driverId === 'ALL' || l.driverId === driverId) && (week === 'ALL' || payWeekOf(l.date) === week)
+      );
     }
 
     export function renderCompletedPayrollSection() {
+      const pastBadge = document.getElementById('menu-pay-past-count');
+      if (pastBadge) {
+        const n = pastWeekUnpaidCount();
+        pastBadge.textContent = String(n);
+        pastBadge.classList.toggle('hidden', n === 0);
+      }
       document.getElementById('payroll-print-sheet')?.classList.toggle('hidden', !uiState.payrollOpen);
       const container = document.getElementById('completed-payroll-container');
       const filterSelect = document.getElementById('payroll-driver-filter');
@@ -4753,31 +4929,100 @@
         filterSelect.value = stillExists ? currentVal : 'ALL';
       }
 
-      const selectedDriverId = filterSelect ? filterSelect.value : 'ALL';
-      const completedLoads = getUnpaidCompletedLoads('ALL');
+      // Weeks that still have unpaid completed loads (newest first)
+      const weekSelect = document.getElementById('payroll-week-filter');
+      if (weekSelect) {
+        const currentWeek = weekSelect.value || 'ALL';
+        const weeks = [...new Set(getUnpaidCompletedLoads('ALL').map(l => payWeekOf(l.date)).filter(Boolean))].sort().reverse();
+        weekSelect.innerHTML =
+          `<option value="ALL" class="text-slate-900">All Weeks</option>` +
+          weeks
+            .map(w => {
+              const n = getUnpaidCompletedLoads('ALL', w).length;
+              return `<option value="${w}" class="text-slate-900">${escapeHtml(payWeekLabel(w))} - ${n} unpaid</option>`;
+            })
+            .join('');
+        weekSelect.value = currentWeek === 'ALL' || weeks.includes(currentWeek) ? currentWeek : 'ALL';
+      }
 
-      if (completedLoads.length === 0) {
+      const selectedDriverId = filterSelect ? filterSelect.value : 'ALL';
+      const completedLoads = getUnpaidCompletedLoads('ALL', selectedPayWeek());
+      const markBtn = document.getElementById('payroll-mark-paid-btn');
+      if (markBtn) {
+        const who = selectedDriverId === 'ALL' ? 'Everyone' : String(appState.drivers.find(d => d.id === selectedDriverId)?.name || 'Driver');
+        markBtn.textContent = `Mark ${who} Paid${selectedPayWeek() === 'ALL' ? '' : ' (week shown)'}`;
+      }
+
+      const anyCarried = selectedPayWeek() !== 'ALL' && getUnpaidCompletedLoads('ALL', 'ALL').some(l => payWeekOf(l.date) < selectedPayWeek());
+      if (completedLoads.length === 0 && !anyCarried) {
+        setTimeout(() => appendRecentlyPaid(container, selectedDriverId), 0);
         container.innerHTML =
           historyChipsHtml() +
-          `<p class="text-sm text-slate-500 font-semibold text-center py-6">No unpaid completed loads. When drivers tap "Completed" on their phone, their loads appear here until you mark them paid.</p>`;
+          payWeekChipsHtml(selectedPayWeek()) +
+          `<p class="text-sm text-slate-500 font-semibold text-center py-6">No unpaid completed loads${selectedPayWeek() === 'ALL' ? '' : ' for this week'}. When drivers tap "Completed" on their phone, their loads appear here until you mark them paid.</p>`;
         return;
       }
 
       const driversToShow = selectedDriverId === 'ALL' ? appState.drivers : appState.drivers.filter(d => d.id === selectedDriverId);
+      const week = selectedPayWeek();
+      const thisWeek = payWeekOf(todayLocalIso());
+      // Loads from weeks before the one picked that still aren't paid: listed every week until paid
+      const carriedAll =
+        week === 'ALL' ? [] : getUnpaidCompletedLoads('ALL', 'ALL').filter(l => payWeekOf(l.date) && payWeekOf(l.date) < week);
 
-      container.innerHTML = historyChipsHtml();
+      container.innerHTML = historyChipsHtml() + payWeekChipsHtml(week);
       driversToShow.forEach(drv => {
-        const drvCompleted = completedLoads
-          .filter(l => l.driverId === drv.id)
-          .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-        if (drvCompleted.length === 0) return;
-        const totalPay = sumLoadPay(drvCompleted, appState.loads);
-        const trailerRuns = countDistinctTrailerLoads(drvCompleted);
+        const byDate = (a, b) => (a.date || '').localeCompare(b.date || '');
+        const drvCompleted = completedLoads.filter(l => l.driverId === drv.id).sort(byDate);
+        const drvCarried = carriedAll.filter(l => l.driverId === drv.id).sort(byDate);
+        if (drvCompleted.length === 0 && drvCarried.length === 0) return;
         const M = window.__modMath;
+        const allShown = [...drvCarried, ...drvCompleted];
+        const toPay = allShown.filter(l => !l.payHold);
+        const held = allShown.filter(l => l.payHold);
+        const totalPay = sumLoadPay(toPay, appState.loads);
+        const trailerRuns = countDistinctTrailerLoads(drvCompleted);
         const paysShown = M.driverPaysShown(drv);
-        const driverTotal = paysShown ? M.sumDriverPay(drvCompleted, drv, appState.loads) : null;
+        const driverTotal = paysShown ? M.sumDriverPay(toPay, drv, appState.loads) : null;
         const payHow =
           drv.payType === 'percent' ? `${drv.payValue}% of load` : drv.payType === 'deduction' ? `load minus $${drv.payValue}` : 'hourly';
+        const first = escapeHtml(String(drv.name || '').split(' ')[0]);
+
+        const rowHtml = l => {
+          const lw = payWeekOf(l.date);
+          const older = lw && lw < (week === 'ALL' ? thisWeek : week);
+          return `
+                  <tr class="${l.payHold ? 'bg-slate-100 text-slate-500' : older ? 'bg-red-50' : ''}">
+                    <td class="py-2 px-3 font-bold">${escapeHtml(formatDisplayDate(l.date))}${
+                      older ? `<div class="text-[10px] font-black text-red-700 uppercase">Unpaid since ${escapeHtml(payWeekLabel(lw).replace('Week of ', ''))}</div>` : ''
+                    }${l.payHold ? `<div class="text-[10px] font-black text-slate-700 uppercase">&#9208; On hold: not in this pay</div>` : ''}</td>
+                    <td class="py-2 px-3 font-extrabold">#${escapeHtml(l.moveNumber)} ${l.splitTag ? `(${escapeHtml(l.splitTag)})` : ''}</td>
+                    <td class="py-2 px-3">${escapeHtml(l.pickupFarm)} &rarr; ${escapeHtml(l.destination)}${l.livestock ? `<div class="text-[10px] text-slate-500">${escapeHtml(l.livestock)}</div>` : ''}</td>
+                    <td class="py-2 px-3 text-right">${escapeHtml(l.miles)} mi</td>
+                    <td class="py-2 px-3 text-right font-bold text-slate-700 no-print">${loadPayLabel(l, appState.loads)}</td>
+                    <td class="py-2 px-3 text-right font-extrabold ${l.payHold ? 'line-through' : 'text-emerald-800'} ${paysShown ? '' : 'no-print'}">${
+                      paysShown ? `$${M.driverPayForLoad(l, drv, appState.loads).toFixed(2)}` : '<span class="text-slate-400 font-bold">hourly</span>'
+                    }</td>
+                    <td class="py-2 px-3 no-print">
+                      <div class="flex flex-wrap items-center gap-1">
+                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="togglePayHold(this.dataset.id)" title="${l.payHold ? 'Put this load back into the next pay' : 'Keep this load unpaid when you mark the driver paid (e.g. we have not been paid for it yet)'}" class="px-2 py-1 rounded-md ${l.payHold ? 'bg-slate-700 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300'} font-bold cursor-pointer">${l.payHold ? '&#9654; Release' : '&#9208; Hold'}</button>
+                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="requestMarkOneLoadPaid(this.dataset.id)" title="Mark just this load paid" class="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">$ Paid</button>
+                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="openLoadModal(this.dataset.id)" title="Change the pay (or anything else) on this load" class="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-bold cursor-pointer">Edit Pay</button>
+                        <select data-id="${escapeHtml(l.id)}" onchange="if(this.value){ reassignLoad(this.dataset.id, this.value); }" title="Move this completed load to another driver" class="rounded-md border border-slate-300 bg-white px-1.5 py-1 font-bold text-slate-800">
+                          <option value="">Move to&hellip;</option>
+                          ${appState.drivers
+                            .filter(d => d.id !== drv.id)
+                            .map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`)
+                            .join('')}
+                        </select>
+                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="reopenCompletedLoad(this.dataset.id)" title="Driver tapped Completed by mistake? Put this load back on their open loads." class="px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold cursor-pointer">&#8630; Not Completed</button>
+                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="requestDeleteLoadVerification(this.dataset.id)" class="px-2 py-1 rounded-md bg-red-50 hover:bg-red-100 text-red-700 font-bold cursor-pointer">Delete</button>
+                      </div>
+                    </td>
+                  </tr>`;
+        };
+        const sectionRow = text =>
+          `<tr><td colspan="7" class="py-1.5 px-3 bg-red-100 text-red-900 text-[11px] font-black uppercase tracking-wide">${text}</td></tr>`;
 
         const block = document.createElement('div');
         block.className = 'border border-slate-200 rounded-2xl overflow-hidden';
@@ -4785,9 +5030,9 @@
           <div class="bg-slate-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
             <div>
               <button type="button" data-id="${escapeHtml(drv.id)}" onclick="openDriverHistory(this.dataset.id)" title="See ${escapeHtml(drv.name)}'s load history" class="font-black text-slate-900 text-base underline decoration-dotted underline-offset-4 hover:text-emerald-800 cursor-pointer">${escapeHtml(drv.name)} &#128197;</button>
-              <span class="text-xs font-bold text-slate-600 ml-2">(${trailerRuns} completed run${trailerRuns === 1 ? '' : 's'})</span>
+              <span class="text-xs font-bold text-slate-600 ml-2">(${trailerRuns} completed run${trailerRuns === 1 ? '' : 's'}${drvCarried.length ? `, ${drvCarried.length} still unpaid from earlier` : ''}${held.length ? `, ${held.length} on hold` : ''})</span>
             </div>
-            <div class="flex items-center gap-3">
+            <div class="flex items-center gap-3 flex-wrap">
               <span class="text-right leading-tight no-print">
                 <span class="block text-[10px] font-extrabold uppercase text-slate-500">Loads paid</span>
                 <span class="font-bold text-sm text-slate-700">$${totalPay.toFixed(2)}</span>
@@ -4806,7 +5051,16 @@
                 onclick="printDriverPayrollSheet(this.dataset.id)"
                 class="no-print bg-haul-navy hover:bg-haul-navyLight text-white font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer"
               >
-                Print ${escapeHtml(String(drv.name || '').split(' ')[0])}'s Pay
+                Print ${first}'s Pay
+              </button>
+              <button
+                type="button"
+                data-id="${escapeHtml(drv.id)}"
+                onclick="requestMarkPaidVerification(this.dataset.id)"
+                title="Mark ${escapeHtml(drv.name)}'s loads shown here paid (loads on hold stay unpaid)"
+                class="no-print bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs px-3 py-1.5 rounded-lg cursor-pointer"
+              >
+                Mark ${first} Paid
               </button>
             </div>
           </div>
@@ -4819,46 +5073,22 @@
                   <th class="py-2 px-3">Pickup Farm &rarr; Drop-Off</th>
                   <th class="py-2 px-3 text-right">Miles</th>
                   <th class="py-2 px-3 text-right no-print">Load Pay</th>
-                  <th class="py-2 px-3 text-right ${paysShown ? '' : 'no-print'}">${paysShown ? 'Driver Pay' : 'Driver Pay'}</th>
+                  <th class="py-2 px-3 text-right ${paysShown ? '' : 'no-print'}">Driver Pay</th>
                   <th class="py-2 px-3 no-print">Fix</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-200">
-                ${drvCompleted
-                  .map(
-                    l => `
-                  <tr>
-                    <td class="py-2 px-3 font-bold">${escapeHtml(formatDisplayDate(l.date))}</td>
-                    <td class="py-2 px-3 font-extrabold">#${escapeHtml(l.moveNumber)} ${l.splitTag ? `(${escapeHtml(l.splitTag)})` : ''}</td>
-                    <td class="py-2 px-3">${escapeHtml(l.pickupFarm)} &rarr; ${escapeHtml(l.destination)}</td>
-                    <td class="py-2 px-3 text-right">${escapeHtml(l.miles)} mi</td>
-                    <td class="py-2 px-3 text-right font-bold text-slate-700 no-print">${loadPayLabel(l, appState.loads)}</td>
-                    <td class="py-2 px-3 text-right font-extrabold text-emerald-800 ${paysShown ? '' : 'no-print'}">${
-                      paysShown ? `$${M.driverPayForLoad(l, drv, appState.loads).toFixed(2)}` : '<span class="text-slate-400 font-bold">hourly</span>'
-                    }</td>
-                    <td class="py-2 px-3 no-print">
-                      <div class="flex flex-wrap items-center gap-1">
-                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="openLoadModal(this.dataset.id)" title="Change the pay (or anything else) on this load" class="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-bold cursor-pointer">Edit Pay</button>
-                        <select data-id="${escapeHtml(l.id)}" onchange="if(this.value){ reassignLoad(this.dataset.id, this.value); }" title="Move this completed load to another driver" class="rounded-md border border-slate-300 bg-white px-1.5 py-1 font-bold text-slate-800">
-                          <option value="">Move to&hellip;</option>
-                          ${appState.drivers
-                            .filter(d => d.id !== drv.id)
-                            .map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`)
-                            .join('')}
-                        </select>
-                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="reopenCompletedLoad(this.dataset.id)" title="Driver tapped Completed by mistake? Put this load back on their open loads." class="px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold cursor-pointer">&#8630; Not Completed</button>
-                        <button type="button" data-id="${escapeHtml(l.id)}" onclick="requestDeleteLoadVerification(this.dataset.id)" class="px-2 py-1 rounded-md bg-red-50 hover:bg-red-100 text-red-700 font-bold cursor-pointer">Delete</button>
-                      </div>
-                    </td>
-                  </tr>`
-                  )
-                  .join('')}
+                ${drvCarried.length ? sectionRow('&#9888; Still unpaid from earlier weeks') + drvCarried.map(rowHtml).join('') : ''}
+                ${drvCarried.length && drvCompleted.length ? sectionRow(escapeHtml(payWeekLabel(week))).replace('bg-red-100 text-red-900', 'bg-slate-200 text-slate-800') : ''}
+                ${drvCompleted.map(rowHtml).join('')}
               </tbody>
             </table>
           </div>
         `;
         container.appendChild(block);
       });
+
+      appendRecentlyPaid(container, selectedDriverId);
 
       // Completed loads whose driver was removed from the roster
       if (selectedDriverId === 'ALL') {
@@ -5018,7 +5248,11 @@
                   <td class="py-2 px-3">${escapeHtml(l.pickupFarm)} &rarr; ${escapeHtml(l.destination)}</td>
                   <td class="py-2 px-3 text-right">${escapeHtml(l.miles)} mi</td>
                   <td class="py-2 px-3 text-right font-extrabold text-emerald-800">${loadPayLabel(l, appState.loads)}</td>
-                  <td class="py-2 px-3"><span class="text-[10px] font-black px-2 py-0.5 rounded-full ${l.paidAt ? 'bg-slate-200 text-slate-700' : 'bg-amber-100 text-amber-900'}">${l.paidAt ? 'Paid' : 'Unpaid'}</span></td>
+                  <td class="py-2 px-3"><span class="text-[10px] font-black px-2 py-0.5 rounded-full ${l.paidAt ? 'bg-slate-200 text-slate-700' : 'bg-amber-100 text-amber-900'}">${l.paidAt ? 'Paid' : 'Unpaid'}</span>${
+                    l.paidAt
+                      ? ` <button type="button" data-id="${escapeHtml(l.id)}" onclick="markLoadUnpaid(this.dataset.id)" title="Paid by mistake? Needs the dispatcher PIN" class="ml-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 cursor-pointer">&#128274; Mark Unpaid</button>`
+                      : ''
+                  }</td>
                 </tr>`
                   )
                   .join('')}
@@ -5028,7 +5262,7 @@
         </div>`;
     }
 
-    Object.assign(window, { openDriverHistory, closeDriverHistory, historyShiftMonth, historySelectWeek });
+    Object.assign(window, { openDriverHistory, closeDriverHistory, historyShiftMonth, historySelectWeek, renderDriverHistory });
 
     // ---------------------------------------------------------------------------
     // Pay Analytics (dispatchers only)
@@ -5786,7 +6020,7 @@
           ${(() => {
             const notes = [
               load.driverNote ? `<div class="whitespace-pre-line">${escapeHtml(load.driverNote)}</div>` : '',
-              load.standingNote ? `<div class="whitespace-pre-line">${escapeHtml(load.standingNote)}</div>` : ''
+              load.farmDispatchNote ? `<div class="whitespace-pre-line">${escapeHtml(load.farmDispatchNote)}</div>` : ''
             ].filter(Boolean);
             return notes.length
               ? `<div class="bg-amber-100 border-2 border-amber-400 text-amber-950 rounded-xl px-4 py-3 space-y-1.5">
@@ -6880,10 +7114,61 @@
       }
     }
 
+    // Asks for the dispatcher PIN again before a protected change. Resolves true/false.
+    let pinCheckResolve = null;
+    function askDispatcherPin(message) {
+      if (pinCheckResolve) pinCheckResolve(false);
+      document.getElementById('pin-check-message').textContent = message;
+      document.getElementById('pin-check-input').value = '';
+      document.getElementById('pin-check-error').classList.add('hidden');
+      document.getElementById('pin-check-modal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('pin-check-input')?.focus(), 50);
+      return new Promise(resolve => {
+        pinCheckResolve = resolve;
+      });
+    }
+    function resolvePinCheck(ok) {
+      document.getElementById('pin-check-modal').classList.add('hidden');
+      const r = pinCheckResolve;
+      pinCheckResolve = null;
+      if (r) r(Boolean(ok));
+    }
+    async function submitPinCheck() {
+      const pin = val('pin-check-input').trim();
+      if (!pin) return;
+      const btn = document.getElementById('pin-check-submit');
+      btn.disabled = true;
+      try {
+        const result = await verifyDispatcherPin(pin);
+        if (result === true) {
+          resolvePinCheck(true);
+        } else {
+          document.getElementById('pin-check-error').textContent =
+            result === null ? 'No dispatcher PIN has been set yet. Set one in Settings first.' : 'Wrong PIN. Try again.';
+          document.getElementById('pin-check-error').classList.remove('hidden');
+          document.getElementById('pin-check-input').value = '';
+        }
+      } catch (err) {
+        showToast(friendlyError(err, 'Could not check the PIN.'), 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     async function reassignLoad(loadId, newDriverId) {
       if (!requireDispatcher()) return;
       const target = findLoad(loadId);
       if (!target) return;
+      // A completed load only moves to another driver with the dispatcher PIN
+      if (target.completed && target.driverId !== newDriverId) {
+        const ok = await askDispatcherPin(
+          `This load is already completed${findDriver(target.driverId) ? ` by ${findDriver(target.driverId).name}` : ''}. Enter the dispatcher PIN to move it to ${findDriver(newDriverId)?.name || 'Unassigned'}.`
+        );
+        if (!ok) {
+          renderDispatcherDashboard(); // put the driver picker back
+          return;
+        }
+      }
       const group = splitGroup(target);
       const groupIds = new Set(group.map(l => l.id));
 
@@ -6997,22 +7282,94 @@
       });
     }
 
-    function requestMarkPaidVerification() {
+    function requestMarkPaidVerification(forDriverId = null) {
       if (!requireDispatcher()) return;
-      const driverId = val('payroll-driver-filter') || 'ALL';
-      const targets = getUnpaidCompletedLoads(driverId);
+      const driverId = forDriverId || val('payroll-driver-filter') || 'ALL';
+      const week = val('payroll-week-filter') || 'ALL';
+      const weekOf = window.__payWeekOf;
+      // The picked week plus any earlier weeks still unpaid (they're on the same pay sheet); held loads stay unpaid
+      const shown = getUnpaidCompletedLoads(driverId, 'ALL').filter(l => week === 'ALL' || (weekOf(l.date) && weekOf(l.date) <= week));
+      const targets = shown.filter(l => !l.payHold);
+      const heldCount = shown.length - targets.length;
       if (targets.length === 0) {
-        showToast('No unpaid completed loads to mark paid.', 'info');
+        showToast(heldCount ? 'Every load shown is on hold, so there is nothing to mark paid.' : 'No unpaid completed loads to mark paid.', 'info');
         return;
       }
       const total = sumLoadPay(targets, appState.loads);
-      const who = driverId === 'ALL' ? 'all drivers' : findDriver(driverId)?.name || 'this driver';
+      const whoName = driverId === 'ALL' ? 'all drivers' : findDriver(driverId)?.name || 'this driver';
+      const weekText = week === 'ALL' ? '' : ` from the ${document.getElementById('payroll-week-filter')?.selectedOptions?.[0]?.textContent || 'chosen week'}`;
+      const who = `${whoName}${weekText}`;
       openConfirmModal({
         action: { type: 'MARK_PAID', loadIds: targets.map(l => l.id) },
         title: 'Mark Pay Period Paid?',
-        summary: `Mark ${targets.length} completed load${targets.length === 1 ? '' : 's'} ($${total.toFixed(2)}) for ${who} as paid? They will leave the board and payroll. Print the pay sheet first if you need a copy.`,
+        summary: `Mark ${targets.length} completed load${targets.length === 1 ? '' : 's'} ($${total.toFixed(2)}) for ${who} as paid? They will leave the board and payroll. Print the pay sheet first if you need a copy.${
+          heldCount ? ` ${heldCount} load${heldCount === 1 ? ' is' : 's are'} on hold and will stay unpaid.` : ''
+        }`,
         confirmLabel: 'Yes, Mark Paid'
       });
+    }
+
+    // Mark a single completed load (and its split partner) paid
+    function requestMarkOneLoadPaid(loadId) {
+      if (!requireDispatcher()) return;
+      const load = findLoad(loadId);
+      if (!load || !load.completed || load.paidAt) return;
+      const group = splitGroup(load).filter(l => l.completed && !l.paidAt);
+      const total = sumLoadPay(group, appState.loads);
+      openConfirmModal({
+        action: { type: 'MARK_PAID', loadIds: group.map(l => l.id) },
+        title: 'Mark This Load Paid?',
+        summary: `Mark ${load.moveNumber ? `Move #${load.moveNumber}` : load.pickupFarm || 'this load'} (${formatDisplayDate(load.date)}, $${total.toFixed(2)}) for ${findDriver(load.driverId)?.name || 'this driver'} as paid?`,
+        confirmLabel: 'Yes, Mark Paid'
+      });
+    }
+
+    // Paid by mistake: put a load (and its split partner) back to unpaid, with the dispatcher PIN
+    async function markLoadUnpaid(loadId) {
+      if (!requireDispatcher()) return;
+      const load = findLoad(loadId);
+      if (!load || !load.paidAt) return;
+      const label = load.moveNumber ? `Move #${load.moveNumber}` : load.pickupFarm || 'this load';
+      const ok = await askDispatcherPin(
+        `Mark ${label} (${formatDisplayDate(load.date)}) for ${findDriver(load.driverId)?.name || 'this driver'} as NOT paid? It goes back to Driver Pay. Enter the dispatcher PIN.`
+      );
+      if (!ok) return;
+      const group = appState.loads.filter(l => l.id === load.id || (isSplitPartner(l, load) && l.paidAt));
+      const before = group.map(l => l.id);
+      group.forEach(l => {
+        l.paidAt = null;
+      });
+      renderDispatcherDashboard();
+      if (document.getElementById('driver-history-modal') && !document.getElementById('driver-history-modal').classList.contains('hidden')) {
+        window.renderDriverHistory?.();
+      }
+      if (await saveLoads(group)) {
+        showToast(`${label} is unpaid again and back in Driver Pay.`, 'success');
+      } else {
+        before.forEach(id => {
+          const l = findLoad(id);
+          if (l) l.paidAt = new Date().toISOString();
+        });
+      }
+    }
+
+    // Hold = keep this load unpaid when the driver is marked paid (we haven't been paid for it yet)
+    async function togglePayHold(loadId) {
+      if (!requireDispatcher()) return;
+      const load = findLoad(loadId);
+      if (!load) return;
+      const group = splitGroup(load);
+      const hold = !load.payHold;
+      group.forEach(l => {
+        l.payHold = hold;
+      });
+      renderDispatcherDashboard();
+      if (await saveLoads(group)) {
+        showToast(
+          hold ? 'On hold: this load stays unpaid when you mark the driver paid, and keeps showing on the pay sheet.' : 'Released: this load will be paid with the next pay.',
+          'info'
+        );
+      }
     }
 
     function closeTwoStepDeleteModal() {
@@ -7187,6 +7544,7 @@
         await snapshotWeekStats(targets);
         targets.forEach(l => {
           l.paidAt = nowIso;
+          l.payHold = false;
         });
         renderDispatcherDashboard();
         if (await saveLoads(targets)) {
@@ -7254,28 +7612,33 @@
       document.getElementById('load-modal').classList.add('hidden');
     }
 
-    // Shows the "every load" note of the driver picked in the load form
+    // Shows the note kept on the farm typed in the load form
     function refreshStandingNoteBox() {
-      const drv = findDriver(val('field-driver'));
+      const farm = val('field-pickup-farm').trim();
       const box = document.getElementById('standing-note-box');
       if (!box) return;
-      const note = drv ? String(drv.standingNote || '').trim() : '';
+      const note = farm ? window.__modStore.getFarmDispatchNote(farm) : '';
       box.classList.toggle('hidden', !note);
-      document.getElementById('standing-note-driver').textContent = drv ? drv.name : '';
+      document.getElementById('standing-note-driver').textContent = farm;
       document.getElementById('standing-note-text').textContent = note;
     }
-    document.addEventListener('change', e => {
-      if (e.target && e.target.id === 'field-driver') refreshStandingNoteBox();
+    document.addEventListener('input', e => {
+      if (e.target && e.target.id === 'field-pickup-farm') refreshStandingNoteBox();
     });
 
     async function removeStandingNoteFromModal() {
       if (!requireDispatcher()) return;
-      const drv = findDriver(val('field-driver'));
-      if (!drv) return;
-      drv.standingNote = '';
+      const farm = val('field-pickup-farm').trim();
+      if (!farm) return;
+      try {
+        await window.__modStore.deleteFarmDispatchNote(farm);
+      } catch (err) {
+        showToast(friendlyError(err, 'Could not remove the farm note.'), 'error');
+        return;
+      }
       refreshStandingNoteBox();
       renderDispatcherDashboard();
-      if (await saveDrivers([drv])) showToast(`Removed the every-load note for ${drv.name}.`, 'info');
+      showToast(`Removed the note kept on ${farm}.`, 'info');
     }
 
     function onModalFarmOrMilesChange() {
@@ -7504,6 +7867,12 @@
       const moveNumber = rawMove.replace(/\D/g, '').length >= 4 ? rawMove.replace(/\D/g, '') : rawMove;
       const date = val('field-date') || todayLocalIso();
       const driverChoice = val('field-driver') || OVERFLOW;
+      if (existingLoad && existingLoad.completed && driverChoice !== existingLoad.driverId) {
+        const ok = await askDispatcherPin(
+          `This load is already completed${findDriver(existingLoad.driverId) ? ` by ${findDriver(existingLoad.driverId).name}` : ''}. Enter the dispatcher PIN to move it to ${findDriver(driverChoice)?.name || 'another driver'}.`
+        );
+        if (!ok) return;
+      }
       const farmName = val('field-pickup-farm').trim() || 'Pickup Farm';
       const miles = Math.max(1, Number(val('field-miles')) || 65);
       const rawCustomPay = val('field-custom-pay');
@@ -7543,6 +7912,7 @@
         paidAt: existingLoad ? existingLoad.paidAt || null : null,
         needsReview: existingLoad ? Boolean(existingLoad.needsReview) : false,
         reviewNote: existingLoad ? existingLoad.reviewNote || '' : '',
+        payHold: existingLoad ? Boolean(existingLoad.payHold) : false,
         driverNote: existingLoad ? existingLoad.driverNote || '' : '',
         driverNoteFor: existingLoad ? existingLoad.driverNoteFor || null : null
       };
@@ -7550,14 +7920,13 @@
       // Private driver note: just this load, or every load for the picked driver
       const noteText = val('field-driver-note').trim();
       const noteEvery = document.getElementById('driver-note-every')?.checked;
-      let standingDriver = null;
+      let farmNoteFarm = '';
       if (noteEvery && noteText) {
-        standingDriver = findDriver(loadObj.driverId);
-        if (!standingDriver) {
-          showToast('Pick a driver first to give them a note on every load.', 'error');
+        farmNoteFarm = String(loadObj.pickupFarm || '').trim();
+        if (!farmNoteFarm || farmNoteFarm === 'Pickup Farm') {
+          showToast('Type the pickup farm first to keep a note on that farm.', 'error');
           return;
         }
-        standingDriver.standingNote = noteText;
         loadObj.driverNote = '';
         loadObj.driverNoteFor = null;
       } else {
@@ -7610,8 +7979,13 @@
         const check = drv ? checkDriverEligibilityForLoad(drv, loadObj, drvLoads) : null;
         if (check && !check.ok && (check.timeOff || check.driverRule)) timeOffWarning = check.reason;
       }
-      if (standingDriver && (await saveDrivers([standingDriver]))) {
-        showToast(`${standingDriver.name} will see this note on every load.`, 'success');
+      if (farmNoteFarm) {
+        try {
+          await window.__modStore.saveFarmDispatchNote(farmNoteFarm, noteText);
+          showToast(`Note kept on ${farmNoteFarm}: every driver hauling from it will see it.`, 'success');
+        } catch (err) {
+          showToast(friendlyError(err, 'Could not save the farm note.'), 'error');
+        }
       }
       if (await saveLoads(changed)) {
         const assignedTo = findDriver(loadObj.driverId)?.name;
@@ -8093,6 +8467,9 @@
       renderCompletedPayrollSection,
       printDriverPayrollSheet,
       requestMarkPaidVerification,
+      requestMarkOneLoadPaid,
+      togglePayHold,
+      markLoadUnpaid,
       requestDeleteLoadVerification,
       requestClearWeekVerification,
       requestRemoveDriver,
@@ -8124,6 +8501,8 @@
       saveSettingsFromModal,
       undoLastAction,
       removeStandingNoteFromModal,
+      resolvePinCheck,
+      submitPinCheck,
       toggleDriverRule,
       toggleDriverMenu,
       closeDriverMenu,
