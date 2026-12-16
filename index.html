@@ -856,6 +856,11 @@
           >&#10005;</button>
         </div>
       </div>
+      <div class="px-4 pt-4 flex flex-wrap items-center gap-2">
+        <span class="text-xs font-extrabold text-rose-900">Give these to a driver (only loads they have time for):</span>
+        <select id="overflow-fill-driver" class="rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-bold"></select>
+        <button type="button" onclick="fillDriverFromOverflow(document.getElementById('overflow-fill-driver').value)" class="bg-rose-700 hover:bg-rose-600 text-white font-extrabold text-xs px-3 py-1.5 rounded-lg cursor-pointer">&#128229; Auto-Fill</button>
+      </div>
       <div id="overflow-cards-grid" class="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
     </section>
     </div>
@@ -966,7 +971,7 @@
             <span id="farm-rate-memory-hint" class="text-[10px] font-bold text-emerald-700"></span>
             <label class="flex items-center gap-1 text-[10px] font-bold text-slate-600 mt-0.5 cursor-pointer">
               <input type="checkbox" id="field-remember-farm-rate" class="rounded" />
-              <span>Use this pay for all future loads from this farm</span>
+              <span id="farm-rate-memory-label">Use this pay for all future loads from this farm to this drop-off</span>
             </label>
           </div>
         </div>
@@ -1866,8 +1871,16 @@
       return String(farmName || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     }
 
-    export function getSavedFarmRate(farmName) {
-      const key = normalizeFarmKey(farmName);
+    // A saved pay is for one farm going to one drop-off, full loads and split loads kept apart.
+    // Key: "farm|drop-off|full" or "farm|drop-off|split"
+    export function payRateKey(farmName, destination, isSplit) {
+      const farm = normalizeFarmKey(farmName);
+      const dest = normalizeFarmKey(destination);
+      if (!farm || !dest || farm === 'pickup farm') return '';
+      return `${farm}|${dest}|${isSplit ? 'split' : 'full'}`;
+    }
+    export function getSavedFarmRate(farmName, destination = '', isSplit = false) {
+      const key = payRateKey(farmName, destination, isSplit);
       if (!key || !appState.farmPayRates) return null;
       const val = Number(appState.farmPayRates[key]);
       return Number.isFinite(val) && val > 0 ? val : null;
@@ -1879,11 +1892,12 @@
       return Number.isFinite(n) && n >= 0 ? n : fallback;
     }
 
-    export function calculateLoadPay(miles, farmName = '', customPay = null) {
+    export function calculateLoadPay(miles, farmName = '', customPay = null, destination = '', isSplit = false) {
       if (customPay !== null && customPay !== undefined && customPay !== '' && Number(customPay) > 0) {
         return Number(Number(customPay).toFixed(2));
       }
-      const savedFarmPay = getSavedFarmRate(farmName);
+      // Saved pay only when the farm AND the drop-off match (and full vs split matches)
+      const savedFarmPay = getSavedFarmRate(farmName, destination, isSplit);
       if (savedFarmPay !== null) return savedFarmPay;
 
       const r = appState.rates || {};
@@ -1968,6 +1982,7 @@
         driver_pinned: Boolean(load.driverPinned) && Boolean(load.driverId) && load.driverId !== OVERFLOW,
         needs_review: Boolean(load.needsReview),
         review_note: load.needsReview ? load.reviewNote || null : null,
+        route_options: load.routeOptions || null,
         // Private note for the driver; driver_note_for = which driver may see it (blank = whoever has the load)
         pay_hold: Boolean(load.payHold),
         driver_note: String(load.driverNote || '').trim() || null,
@@ -2003,6 +2018,7 @@
         needsReview: Boolean(row.needs_review),
         reviewNote: row.review_note || '',
         payHold: Boolean(row.pay_hold),
+        routeOptions: row.route_options || null,
         driverNote: row.driver_note || '',
         farmDispatchNote: row.farm_dispatch_note || '',
         driverNoteFor: row.driver_note_for || null,
@@ -2431,8 +2447,8 @@
       });
     }
 
-    export function saveFarmRateMemory(farmName, payAmount) {
-      const key = normalizeFarmKey(farmName);
+    export function saveFarmRateMemory(farmName, payAmount, destination = '', isSplit = false) {
+      const key = payRateKey(farmName, destination, isSplit);
       const num = Number(payAmount);
       if (!key || !Number.isFinite(num) || num <= 0) return Promise.resolve(false);
       appState.farmPayRates[key] = Number(num.toFixed(2));
@@ -3547,6 +3563,124 @@
       return { miles, minutes };
     }
 
+    // ---------------------------------------------------------------------------
+    // Toll vs no-toll routes for the driver: miles, drive time and a rough toll
+    // for a 5-axle, 80,000 lb truck, always assuming E-ZPass.
+    // Google prices tolls for a car, so the truck toll is worked out from that:
+    //  - PA Turnpike: a Class 5 tractor-trailer pays about 12.4x the car toll
+    //    (2026 E-ZPass: most common trip $24.12 truck vs $1.94 car)
+    //  - Ohio Turnpike (Michigan/Indiana runs): full trip westbound $58.75 truck vs $19 car
+    // ---------------------------------------------------------------------------
+    const TRUCK_TOLL = { paFactor: 12.4, ohioCarFull: 19, ohioTruckFull: 58.75 };
+    const ROUTE_TOLL_PASSES = ['US_PA_EZPASSPA', 'US_OH_EZPASSOH', 'US_IN_EZPASSIN'];
+    const routeOptionKey = l => `${String(l.pickupAddress || l.pickupFarm || '').trim()}|${String(l.destinationAddress || l.destination || '').trim()}`.toLowerCase();
+
+    async function googleRoute(from, to, avoidTolls) {
+      const waypoint = text => {
+        const m = String(text).match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
+        return m ? { location: { latLng: { latitude: Number(m[1]), longitude: Number(m[2]) } } } : { address: text };
+      };
+      const request = {
+        origin: waypoint(from),
+        destination: waypoint(to),
+        travelMode: 'DRIVE',
+        units: 'IMPERIAL',
+        routeModifiers: avoidTolls ? { avoidTolls: true } : { tollPasses: ROUTE_TOLL_PASSES, vehicleInfo: { emissionType: 'DIESEL' } }
+      };
+      if (!avoidTolls) request.extraComputations = ['TOLLS'];
+      const res = await callGoogleProxy({ action: 'routes', fields: avoidTolls ? 'basic' : 'tolls', request });
+      if (!res.ok) throw new Error(`Google Maps HTTP ${res.status}`);
+      const route = (await res.json())?.routes?.[0];
+      const meters = Number(route?.distanceMeters);
+      if (!(meters > 0)) throw new Error('No route found');
+      const miles = Number((meters / 1609.344).toFixed(1));
+      // Car drive time plus 15% for a loaded truck (same as the rest of the app)
+      const minutes = Math.round(((parseInt(route?.duration, 10) || 0) / 60) * 1.15) || Math.round((miles / 50) * 60);
+      let carToll = null;
+      let hasTolls = false;
+      const info = route?.travelAdvisory?.tollInfo;
+      if (info) {
+        hasTolls = true;
+        const usd = (info.estimatedPrice || []).find(p => !p.currencyCode || p.currencyCode === 'USD');
+        if (usd) carToll = Number(usd.units || 0) + Number(usd.nanos || 0) / 1e9;
+      }
+      return { miles, minutes, carToll, hasTolls };
+    }
+
+    function truckTollFromCar(carToll, destinationText) {
+      if (!(carToll > 0)) return null;
+      const viaOhio = /\b(?:michigan|coldwater|indiana|ohio)\b|,\s*(?:MI|IN|OH)\b/i.test(String(destinationText || ''));
+      if (viaOhio && carToll > TRUCK_TOLL.ohioCarFull) {
+        return (carToll - TRUCK_TOLL.ohioCarFull) * TRUCK_TOLL.paFactor + TRUCK_TOLL.ohioTruckFull;
+      }
+      return carToll * TRUCK_TOLL.paFactor;
+    }
+
+    export async function computeRouteOptions(load) {
+      const from = String(load.pickupAddress || load.pickupFarm || '').trim();
+      const to = String(load.destinationAddress || load.destination || '').trim();
+      if (!from || !to) return null;
+      const [toll, free] = await Promise.all([googleRoute(from, to, false), googleRoute(from, to, true)]);
+      const truckToll = truckTollFromCar(toll.carToll, to);
+      return {
+        k: routeOptionKey(load),
+        at: new Date().toISOString(),
+        toll: { mi: toll.miles, min: toll.minutes, truckToll: truckToll === null ? null : Math.round(truckToll * 100) / 100, hasTolls: toll.hasTolls },
+        free: { mi: free.miles, min: free.minutes }
+      };
+    }
+
+    // Dispatcher side: works out the toll / no-toll routes for open loads that don't have them yet,
+    // one at a time, and saves them on the load so drivers see them.
+    let routeQueueRunning = false;
+    const routeFailed = new Set();
+    export async function fillMissingRouteOptions() {
+      if (routeQueueRunning || !window.__modStore.isStaff()) return;
+      routeQueueRunning = true;
+      try {
+        const todo = appState.loads.filter(
+          l =>
+            !l.completed &&
+            !l.paidAt &&
+            String(l.pickupAddress || l.pickupFarm || '').trim() &&
+            String(l.destinationAddress || l.destination || '').trim() &&
+            (!l.routeOptions || l.routeOptions.k !== routeOptionKey(l)) &&
+            !routeFailed.has(`${l.id}:${routeOptionKey(l)}`)
+        );
+        // Same farm to the same plant: reuse an answer from the last 30 days instead of paying Google again
+        const REUSE_MS = 30 * 24 * 60 * 60 * 1000;
+        const fresh = o => o && o.at && Date.now() - new Date(o.at).getTime() < REUSE_MS;
+        const known = new Map();
+        appState.loads.forEach(x => {
+          const o = x.routeOptions;
+          if (fresh(o) && o.k && (!known.has(o.k) || known.get(o.k).at < o.at)) known.set(o.k, o);
+        });
+        let looked = 0;
+        for (const l of todo) {
+          try {
+            const key = routeOptionKey(l);
+            let opts = known.get(key);
+            if (!opts) {
+              if (looked >= 25) continue; // at most 25 new Google lookups per pass
+              looked += 1;
+              opts = await computeRouteOptions(l);
+              if (!opts) continue;
+              known.set(key, opts);
+            }
+            const { error } = await sbProxyClient.from('loads').update({ route_options: opts }).eq('id', l.id).eq('company_id', appState.companyId);
+            if (error) throw error;
+            const live = appState.loads.find(x => x.id === l.id);
+            if (live) live.routeOptions = opts;
+          } catch (err) {
+            routeFailed.add(`${l.id}:${routeOptionKey(l)}`);
+            console.warn('Route options failed for', l.id, err?.message || err);
+          }
+        }
+      } finally {
+        routeQueueRunning = false;
+      }
+    }
+
     // Looks up (once) the drive times the back-to-back check needs: each local plant
     // to each wash bay, and each wash bay to each farm. Out-of-state plants are
     // measured straight to the farms of other loads that day.
@@ -3622,7 +3756,7 @@
         const r = await getDrivingMiles(l.pickupAddress, l.destinationAddress || l.destination);
         if (r.miles) {
           l.miles = r.miles;
-          l.pay = calculateLoadPay(r.miles, l.pickupFarm, l.customPay);
+          l.pay = calculateLoadPay(r.miles, l.pickupFarm, l.customPay, l.destination, Boolean(l.splitTag));
         } else if (r.fatal) {
           stopError = r.error;
         } else {
@@ -4383,7 +4517,7 @@
             livestock: String(raw.livestock || '').trim() || 'Market Hogs',
             miles,
             customPay: null,
-            pay: calculateLoadPay(miles, farmName, null),
+            pay: calculateLoadPay(miles, farmName, null, dropOff.destination, Boolean(normalizeSplitKey(raw.splitTag))),
             rawClipping: String(raw.rawClipping || '').trim(),
             published: false,
             completed: false,
@@ -4524,7 +4658,8 @@
       normalizeTo24Hr,
       getDrivingMiles,
       resolveDropOff,
-      prepareTurnaroundTimes
+      prepareTurnaroundTimes,
+      fillMissingRouteOptions
     };
   </script>
 
@@ -4665,6 +4800,12 @@
       if (!section || !grid) return;
 
       const overflowLoads = activeLoads().filter(l => !l.driverId || l.driverId === OVERFLOW);
+      const fillSel = document.getElementById('overflow-fill-driver');
+      if (fillSel) {
+        const keep = fillSel.value;
+        fillSel.innerHTML = appState.drivers.map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`).join('');
+        if (keep && appState.drivers.some(d => d.id === keep)) fillSel.value = keep;
+      }
 
       const menuCount = document.getElementById('menu-overflow-count');
       if (menuCount) {
@@ -6229,6 +6370,36 @@
     const noteKey = farm => String(farm || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     let farmNoteEditing = '';
 
+    // Toll road vs no tolls: miles, drive time and a rough truck toll (E-ZPass)
+    function routeOptionsHtml(load) {
+      const r = load.routeOptions;
+      if (!r || !r.toll || !r.free) return '';
+      const hrs = min => {
+        const m = Math.max(0, Math.round(Number(min) || 0));
+        const h = Math.floor(m / 60);
+        return h ? `${h} hr ${m % 60} min` : `${m} min`;
+      };
+      const mi = n => `${Math.round(Number(n) || 0)} mi`;
+      const sameRoute = !r.toll.hasTolls || Math.abs(Number(r.toll.mi) - Number(r.free.mi)) < 0.5;
+      if (sameRoute) {
+        return `<div class="mt-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700">
+          &#128739; ${mi(r.free.mi)} &middot; about ${hrs(r.free.min)} &middot; <span class="text-emerald-700">no toll roads</span>
+        </div>`;
+      }
+      const toll = r.toll.truckToll !== null && r.toll.truckToll !== undefined ? `about $${Number(r.toll.truckToll).toFixed(0)} tolls` : 'tolls (price unknown)';
+      return `<div class="mt-1.5 rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 text-xs">
+        <div class="flex items-center justify-between gap-2 px-3 py-1.5">
+          <span class="font-extrabold text-slate-800">&#128739; No tolls</span>
+          <span class="font-bold text-slate-700 text-right">${mi(r.free.mi)} &middot; ${hrs(r.free.min)}</span>
+        </div>
+        <div class="flex items-center justify-between gap-2 px-3 py-1.5">
+          <span class="font-extrabold text-slate-800">&#128176; Toll roads</span>
+          <span class="font-bold text-slate-700 text-right">${mi(r.toll.mi)} &middot; ${hrs(r.toll.min)} &middot; <span class="text-amber-800">${toll}</span></span>
+        </div>
+        <div class="px-3 py-1 text-[10px] font-semibold text-slate-500">Toll is a rough guess for a 5-axle, 80,000 lb truck with E-ZPass. Times are estimates.</div>
+      </div>`;
+    }
+
     function farmNoteHtml(farmName) {
       const key = noteKey(farmName);
       if (!key) return '';
@@ -6497,6 +6668,7 @@
               </div>
               <div class="font-extrabold text-slate-900 text-base">${escapeHtml(load.destination)}</div>
               ${load.destinationAddress ? `<div class="text-xs text-slate-600">${escapeHtml(load.destinationAddress)}</div>` : ''}
+              ${routeOptionsHtml(load)}
               <div class="pt-1.5">
                 <a href="https://www.google.com/maps/search/?api=1&query=${dropoffMapQuery}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">Navigate to Plant</a>
               </div>
@@ -7173,6 +7345,7 @@
 
       uiState.session = { role: 'dispatcher', driverId: null };
       rememberDispatcherUnlock(user);
+      window.__kickRouteOptions?.();
       document.getElementById('dispatcher-pin-input').value = '';
       switchActiveView('dispatcher');
       if (result === null) showToast('No Dispatcher PIN is set for this company yet. Set one in "Pay & AI".', 'info');
@@ -7885,6 +8058,54 @@
       btn.title = last ? `Undo: ${last.label}` : 'Undo the last delete';
     }
 
+    // Gives a driver (e.g. one added mid-week) loads from Unassigned only.
+    // Loads other drivers already have are never touched.
+    async function fillDriverFromOverflow(driverId) {
+      if (!requireDispatcher()) return;
+      const drv = findDriver(driverId);
+      if (!drv) return;
+      const today = todayLocalIso();
+      const pool = appState.loads
+        .filter(l => (!l.driverId || l.driverId === OVERFLOW) && !l.completed && !l.paidAt && l.date && l.date >= today)
+        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
+      if (!pool.length) {
+        showToast('There are no unassigned loads from today on.', 'info');
+        return;
+      }
+      const given = [];
+      const skipped = [];
+      const done = new Set();
+      pool.forEach(load => {
+        if (done.has(load.id)) return;
+        // Both halves of a split trailer go together
+        const group = pool.filter(o => o.id === load.id || isSplitPartner(o, load));
+        group.forEach(g => done.add(g.id));
+        const mine = appState.loads.filter(l => l.driverId === drv.id && !l.paidAt);
+        const check = checkDriverEligibilityForLoad(drv, load, mine);
+        if (check.ok) {
+          group.forEach(g => {
+            given.push({ id: g.id, before: g.driverId });
+            g.driverId = drv.id;
+          });
+        } else {
+          skipped.push(load);
+        }
+      });
+      if (!given.length) {
+        showToast(`None of the ${pool.length} unassigned load${pool.length === 1 ? '' : 's'} fit ${drv.name}'s schedule and rules.`, 'info');
+        return;
+      }
+      renderDispatcherDashboard();
+      const changed = given.map(g => findLoad(g.id)).filter(Boolean);
+      if (await saveLoads(changed)) {
+        pushUndo({ type: 'REASSIGN_BACK', label: `gave ${given.length} unassigned load${given.length === 1 ? '' : 's'} to ${drv.name}`, moves: given });
+        showToast(
+          `Gave ${drv.name} ${given.length} load${given.length === 1 ? '' : 's'} from Unassigned.${skipped.length ? ` ${skipped.length} didn't fit their schedule and stay unassigned.` : ''}`,
+          'success'
+        );
+      }
+    }
+
     async function undoLastAction() {
       if (!requireDispatcher()) return;
       const entry = undoStack.pop();
@@ -7913,6 +8134,17 @@
         renderRosterDriversList();
         renderDispatcherDashboard();
         ok = (await saveDrivers([findDriver(entry.driver.id)])) && (await saveLoads(moved));
+      } else if (entry.type === 'REASSIGN_BACK') {
+        const back = [];
+        entry.moves.forEach(({ id, before }) => {
+          const l = findLoad(id);
+          if (l && !l.completed) {
+            l.driverId = before;
+            back.push(l);
+          }
+        });
+        renderDispatcherDashboard();
+        ok = await saveLoads(back);
       } else if (entry.type === 'RECOMPLETE') {
         const targets = [];
         entry.loads.forEach(({ id, completedAt }) => {
@@ -7932,7 +8164,14 @@
         renderDispatcherDashboard();
         ok = await saveLoads(targets);
       }
-      if (ok) showToast(`Undone: ${entry.label}.`, 'success');
+      if (ok) {
+        showToast(
+          entry.type === 'RESTORE_DRIVER'
+            ? `Undone: ${entry.label}. Removing a driver signs them out for good, so send them a new phone invite link.`
+            : `Undone: ${entry.label}.`,
+          'success'
+        );
+      }
     }
 
     async function executeConfirmedDelete() {
@@ -8086,15 +8325,25 @@
 
     function onModalFarmOrMilesChange() {
       const farmName = val('field-pickup-farm').trim();
+      const dest = val('field-destination').trim();
+      const editing = val('edit-load-id') ? findLoad(val('edit-load-id')) : null;
+      const isSplit = Boolean(editing?.splitTag);
       const miles = Number(val('field-miles')) || 65;
       const hintEl = document.getElementById('farm-rate-memory-hint');
-      const savedRate = getSavedFarmRate(farmName);
+      const savedRate = getSavedFarmRate(farmName, dest, isSplit);
       if (hintEl) {
         hintEl.textContent = savedRate
-          ? `Saved farm rate: $${savedRate.toFixed(2)}`
-          : `Auto rate: $${calculateLoadPay(miles, farmName, null).toFixed(2)}`;
+          ? `Saved pay for this farm to ${dest}${isSplit ? ' (split)' : ''}: $${savedRate.toFixed(2)}`
+          : `Auto rate: $${calculateLoadPay(miles, farmName, null, dest, isSplit).toFixed(2)}`;
+      }
+      const lbl = document.getElementById('farm-rate-memory-label');
+      if (lbl) {
+        lbl.textContent = `Use this pay for all future ${isSplit ? 'SPLIT ' : ''}loads from this farm to ${dest || 'this drop-off'}`;
       }
     }
+    document.addEventListener('input', e => {
+      if (e.target && e.target.id === 'field-destination') onModalFarmOrMilesChange();
+    });
 
     async function fillModalMilesFromGoogle() {
       const setVal = (id, v) => {
@@ -8282,7 +8531,7 @@
         const r = await getDrivingMiles(addr, l.destinationAddress || l.destination);
         if (r.miles) {
           l.miles = r.miles;
-          l.pay = calculateLoadPay(r.miles, l.pickupFarm, l.customPay);
+          l.pay = calculateLoadPay(r.miles, l.pickupFarm, l.customPay, l.destination, Boolean(l.splitTag));
           milesUpdated += 1;
         }
       }
@@ -8323,7 +8572,9 @@
 
       // Completed loads keep the pay they were completed at unless you type a new amount
       const pay =
-        existingLoad?.completed && customPay === null ? existingLoad.pay : calculateLoadPay(miles, farmName, customPay);
+        existingLoad?.completed && customPay === null
+          ? existingLoad.pay
+          : calculateLoadPay(miles, farmName, customPay, val('field-destination').trim(), Boolean(existingLoad?.splitTag));
 
       const loadObj = {
         id: existingLoad ? existingLoad.id : newId('load'),
@@ -8404,7 +8655,11 @@
 
       // Only remember this pay for the farm if the dispatcher ticked the box
       if (customPay !== null && document.getElementById('field-remember-farm-rate').checked) {
-        saveFarmRateMemory(farmName, customPay);
+        if (!loadObj.destination) {
+          showToast('Pay not remembered: add the drop-off first, since the saved pay is for this farm to that drop-off.', 'error');
+        } else {
+          saveFarmRateMemory(farmName, customPay, loadObj.destination, Boolean(loadObj.splitTag));
+        }
       }
       // A typed farm address (or pin) is remembered for this farm's future loads
       if (loadObj.pickupAddress && farmName !== 'Pickup Farm') {
@@ -8489,6 +8744,7 @@
               <button type="button" data-id="${id}" onclick="copyDriverInviteLink(this.dataset.id)" class="bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
                 Copy Phone Invite Link
               </button>
+              <button type="button" data-id="${id}" onclick="fillDriverFromOverflow(this.dataset.id)" title="Give this driver loads from Unassigned only. Other drivers' loads are not touched." class="bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">&#128229; Fill from Unassigned</button>
               <button type="button" data-id="${id}" onclick="requestRemoveDriver(this.dataset.id)" class="text-xs font-bold text-red-600 hover:underline px-2 py-1 cursor-pointer">Remove</button>
             </div>
           </div>
@@ -8859,7 +9115,7 @@
       const changed = [];
       appState.loads.forEach(l => {
         if (l.completed || l.paidAt) return;
-        const nextPay = calculateLoadPay(l.miles, l.pickupFarm, l.customPay);
+        const nextPay = calculateLoadPay(l.miles, l.pickupFarm, l.customPay, l.destination, Boolean(l.splitTag));
         if (nextPay !== l.pay) {
           l.pay = nextPay;
           changed.push(l);
@@ -8944,6 +9200,7 @@
       saveSettingsFromModal,
       undoLastAction,
       removeStandingNoteFromModal,
+      fillDriverFromOverflow,
       resolvePinCheck,
       submitPinCheck,
       toggleDriverRule,
@@ -8972,9 +9229,17 @@
     window.__appReady = true;
     document.getElementById('app-loading-overlay')?.remove();
 
+    // Dispatcher side: work out toll / no-toll routes for new loads in the background
+    const kickRouteOptions = () => {
+      if (uiState.session.role === 'dispatcher') setTimeout(() => window.__modExtractor?.fillMissingRouteOptions?.(), 1500);
+    };
+    window.__kickRouteOptions = kickRouteOptions;
+    setInterval(kickRouteOptions, 5 * 60 * 1000);
+
     initCloudSync(async () => {
       await updateSupabaseAuthUI();
       await refreshActiveView();
+      kickRouteOptions();
     }).then(async () => {
       // A driver who is still signed in on their phone goes straight to their loads
       if (!uiState.session.role && appState.memberRole === 'driver' && findDriver(appState.myDriverRecordId)) {
@@ -8985,6 +9250,7 @@
       if (!uiState.session.role) await resumeDispatcherIfUnlocked();
       await updateSupabaseAuthUI();
       await refreshActiveView();
+      kickRouteOptions();
     });
   </script>
 </body>
