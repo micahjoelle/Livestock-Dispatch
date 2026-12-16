@@ -5,6 +5,38 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Livestock Hauling Dispatch &amp; Driver Portal</title>
   <script>
+    // Whatever pop-up or window opens last always sits on top of the ones already open
+    (function () {
+      var top = 1000;
+      function popupOf(el) {
+        if (!el || !el.classList) return null;
+        if (el.matches && el.matches('.panel-overlay > section')) return el.parentElement;
+        if (el.classList.contains('fixed') && el.classList.contains('inset-0') && el.id !== 'app-loading-overlay') return el;
+        return null;
+      }
+      function raise(el) {
+        var p = popupOf(el);
+        if (!p) return;
+        var shown = el.matches && el.matches('.panel-overlay > section') ? !el.classList.contains('hidden') : !p.classList.contains('hidden');
+        if (shown) {
+          top += 1;
+          p.style.zIndex = String(top);
+        }
+      }
+      function start() {
+        new MutationObserver(function (list) {
+          list.forEach(function (m) {
+            if (m.attributeName !== 'class') return;
+            var was = String(m.oldValue || '').split(/\s+/).indexOf('hidden') >= 0;
+            var now = m.target.classList.contains('hidden');
+            if (was && !now) raise(m.target);
+          });
+        }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+      }
+      if (document.body) start();
+      else document.addEventListener('DOMContentLoaded', start);
+    })();
+
     // Date search boxes next to every calendar: understands 12/8, 12/8/26, 2026-12-08,
     // Dec 8, December 8 2025, 8 Dec, today, yesterday, tomorrow, monday, last week, next week.
     (function () {
@@ -219,7 +251,7 @@
   </script>
 
   <!-- Toast Notification Container -->
-  <div id="toast-container" class="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none no-print"></div>
+  <div id="toast-container" style="z-index: 100000" class="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 flex flex-col gap-2 pointer-events-none no-print"></div>
 
   <!-- Top Navigation Header -->
   <header id="app-header" class="bg-haul-navy text-white shadow-lg border-b-4 border-haul-amber sticky top-0 z-30 no-print">
@@ -7836,8 +7868,9 @@
     async function recordTermsAcceptance(user) {
       const { error } = await supabase
         .from('terms_acceptances')
-        .upsert({ user_id: user.id, terms_version: TERMS_VERSION, user_agent: navigator.userAgent.slice(0, 300) }, { onConflict: 'user_id,terms_version' });
-      return !error;
+        .insert({ user_id: user.id, terms_version: TERMS_VERSION, user_agent: navigator.userAgent.slice(0, 300) });
+      if (error && error.code !== '23505') console.warn('Terms agreement not saved:', error.message || error);
+      return !error || error.code === '23505'; // 23505 = already agreed
     }
     // Signed in: make sure this account has agreed to the current terms
     let termsChecking = false;
