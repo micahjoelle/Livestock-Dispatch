@@ -164,6 +164,8 @@
     }
     #week-print-sheet { display: none; }
     #yearly-print-sheet { display: none; }
+    #terms-body h4 { font-weight: 900; color: #0f172a; margin-top: 0.9rem; margin-bottom: 0.2rem; }
+    #terms-body p { margin-bottom: 0.4rem; }
     /* Menu panels (PDF viewer, Unassigned loads, Driver Pay) open as pop-up windows */
     .panel-overlay {
       position: fixed; inset: 0; z-index: 50; padding: 1rem;
@@ -1205,6 +1207,66 @@
         <div class="flex gap-2">
           <button type="button" id="farm-note-delete-btn" onclick="deleteFarmNoteFromModal()" class="flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-extrabold py-3 rounded-xl cursor-pointer">Delete Note</button>
           <button type="button" onclick="saveFarmNoteFromModal()" class="flex-[2] bg-amber-600 hover:bg-amber-700 text-white font-extrabold py-3 rounded-xl cursor-pointer">Save Note</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Terms of Use: must be agreed to before signing up (and once by every existing account) -->
+  <div id="terms-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[70] flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4">
+        <h3 class="font-extrabold text-lg">&#128220; Terms of Use, Disclaimer &amp; Release</h3>
+        <p class="text-xs text-slate-300">You need to agree before using Livestock Hauling Dispatch.</p>
+      </div>
+      <div id="terms-body" class="p-5 overflow-y-auto text-sm text-slate-700 leading-relaxed">
+          <p class="font-bold">Effective December 16, 2026. Please read carefully. By checking the box and tapping "I Agree", you agree to these Terms. If you do not agree, do not use the App.</p>
+
+          <h4>1. Who these Terms cover</h4>
+          <p>"App" means the Livestock Hauling Dispatch website and app, including the dispatch board, driver portal, and every feature in them. "We", "us" and "our" mean the owner(s) and operator(s) of the App and their family members, employees, contractors, agents, successors and assigns. "You" means anyone who creates an account or uses the App, including trucking companies, owners, dispatchers and drivers, and anyone you let use your account. If you use the App for a company, you agree for that company and confirm you have the authority to do so.</p>
+
+          <h4>2. The App is a planning tool only</h4>
+          <p>The App helps organize loads. It does not drive, operate, inspect, load, unload or dispatch any vehicle or animal, and it does not make any decision for you. You and your company stay fully and solely responsible for every load, truck, trailer, driver, animal, route, schedule, payment and business decision, and for checking everything the App shows before you rely on it.</p>
+
+          <h4>3. Information may be wrong: always check it</h4>
+          <p>Information in the App can be incomplete, out of date or wrong, including: loads read from PDFs, photos, screenshots or text (some of it read by artificial intelligence); dates, times, farms, addresses, Move numbers, splits and cull notes; driving miles, drive times, routes, wash-bay times and directions; toll estimates; load pay, driver pay, pay summaries and any yearly totals; and automatic driver assignments. You must check every load against the original dispatch and with the shipper, farm and plant before acting on it.</p>
+
+          <h4>4. Driving, routes and safety</h4>
+          <p>Routes, miles, drive times and directions come from map services made for cars. They may send a truck onto roads, bridges, tunnels or areas that are restricted, too low, too narrow or not allowed for commercial vehicles, livestock haulers or loads of your weight, and they do not account for weather, traffic, closures or road conditions. Toll amounts are rough guesses, not quotes. Drivers must use their own judgment, a truck-appropriate route, posted signs and all traffic laws, and must never use a phone in a way that is unsafe or against the law while driving.</p>
+          <p>You alone are responsible for following every law and rule that applies to you, including FMCSA and state rules, hours of service and logbooks, CDL and medical requirements, vehicle inspection and maintenance, weight and size limits, livestock transport and animal welfare laws (including the federal Twenty-Eight Hour Law), biosecurity and cleaning or washing requirements, and permits and insurance. The App does not check whether you follow any of them and does not stop any trip.</p>
+
+          <h4>5. Pay, money and taxes</h4>
+          <p>Pay amounts and summaries in the App are estimates for convenience. They are not payroll, an accounting or tax record, a pay stub, a W-2 or 1099, or a promise to pay anyone. Each company is solely responsible for what it pays its drivers and when, for keeping its own official records, and for all taxes, wages and employment law. Nothing in the App makes us an employer, broker, carrier, shipper, payer or agent of anyone, and the App does not decide whether a driver is an employee or an independent contractor.</p>
+
+          <h4>6. Your account and your data</h4>
+          <p>You must give true information, keep your password and dispatcher PIN private, and tell your company right away if someone else uses your account. You are responsible for everything done with your account. You are responsible for the information you and your company put in the App and for having the right to share it, including other people's names, phone numbers and emails. Keep your own copies of anything important; information can be lost, changed or become unavailable, and we are not responsible for that. We may use outside services (such as hosting, maps and artificial intelligence providers) to run the App, and your information passes through them.</p>
+
+          <h4>7. No warranties</h4>
+          <p class="uppercase">The App is provided "as is" and "as available", with all faults and without any warranty of any kind, whether express, implied or statutory, including any warranty of accuracy, reliability, availability, merchantability, fitness for a particular purpose, title or non-infringement. We do not promise that the App will work without interruption, errors, delays, security problems or loss of data.</p>
+
+          <h4>8. Limitation of liability</h4>
+          <p class="uppercase">To the fullest extent the law allows, we will not be liable for any damages or losses of any kind arising from or related to the App or these Terms, including lost profits, lost pay, lost loads, fines or penalties, missed or late deliveries, animal injury, illness, death or shrink, damage to vehicles, cargo or property, accidents, personal injury or death, or any indirect, incidental, special, consequential, exemplary or punitive damages, even if we were told they were possible, and whether the claim is based on contract, negligence, strict liability or any other theory. If we are found liable for anything anyway, our total liability for all claims together will not be more than the greater of the amount you paid to use the App in the 3 months before the claim, or $100.</p>
+
+          <h4>9. You protect us (indemnity)</h4>
+          <p>You agree to defend, indemnify and hold us harmless from any claim, demand, lawsuit, fine, penalty, loss, damage, cost or expense (including attorney's fees) made by anyone, including your drivers, employees, customers, farms, plants, insurers or any government agency, that arises from or relates to your use of the App, your loads, trucks, drivers, animals or business, your information, your breaking these Terms, or your breaking any law or anyone's rights.</p>
+
+          <h4>10. Disputes: arbitration and no class actions</h4>
+          <p>Please read this section carefully; it affects your legal rights. Any dispute arising from or relating to the App or these Terms will be settled by binding individual arbitration under the Commercial Arbitration Rules of the American Arbitration Association, not in court, except that either side may bring an individual claim in small claims court. The arbitration will take place in Pennsylvania in the county where we are located, or by video if the arbitrator allows. <span class="uppercase font-bold">You give up any right to a jury trial and to take part in any class action, collective action or representative proceeding.</span> Any claim must be filed within one (1) year after it arises, or it is permanently barred. These Terms are governed by the laws of the Commonwealth of Pennsylvania, without regard to its conflict-of-law rules.</p>
+
+          <h4>11. We may remove any user</h4>
+          <p>We have the right, in our sole discretion, to suspend, limit, disable or permanently remove any user, account or company from the App, at any time, for any reason we deem appropriate or for no reason at all, with or without notice. You agree that we owe you no explanation, refund, compensation or other remedy if we do, and that we are not liable to you or anyone else for removing or limiting access, or for any loss of information that results. You agree not to try to get back into the App after being removed.</p>
+
+          <h4>12. Other terms</h4>
+          <p>We may change, suspend or stop the App or any feature at any time, with or without notice. We may update these Terms; if we do, you may be asked to agree again, and continuing to use the App means you accept the updated Terms. If any part of these Terms is found unenforceable, it will be limited as little as needed and the rest stays in force. Our not enforcing a term is not a waiver. These Terms are the entire agreement between you and us about the App. Sections 3 through 12 continue to apply after your use ends, including after you are removed. You agree that checking the box and tapping "I Agree" is your electronic signature and has the same effect as a signed paper agreement.</p>
+      </div>
+      <div class="border-t border-slate-200 p-4 space-y-3 bg-slate-50">
+        <label class="flex items-start gap-2.5 text-sm font-bold text-slate-900 cursor-pointer">
+          <input type="checkbox" id="terms-agree-box" onchange="document.getElementById('terms-agree-btn').disabled = !this.checked" class="mt-0.5 h-5 w-5 shrink-0" />
+          <span>I have read and agree to the Terms of Use, Disclaimer &amp; Release above, including the limits on liability, my promise to protect the App owner (indemnity), and binding individual arbitration with no class actions.</span>
+        </label>
+        <div class="flex gap-2">
+          <button type="button" onclick="resolveTerms(false)" class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 bg-white font-bold cursor-pointer">I Do Not Agree</button>
+          <button type="button" id="terms-agree-btn" disabled onclick="resolveTerms(true)" class="flex-1 bg-haul-amber hover:bg-haul-amberHover disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold py-2.5 rounded-xl cursor-pointer">I Agree</button>
         </div>
       </div>
     </div>
@@ -6982,6 +7044,7 @@
         return;
       }
 
+      if (!(await agreeToTermsBeforeSignUp())) return;
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
@@ -7018,6 +7081,7 @@
       if (!statusEl || !formEl || !signedInBar) return;
 
       const user = await getCurrentUser();
+      if (user) setTimeout(() => ensureTermsAccepted(), 0);
       const showBar = text => {
         signedInBar.classList.remove('hidden');
         signedInBar.classList.add('flex');
@@ -7117,6 +7181,7 @@
           showToast('Enter an email and password for the company account.', 'error');
           return;
         }
+        if (!(await agreeToTermsBeforeSignUp())) return;
         const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.href } });
         if (error) {
           showToast(friendlyError(error, 'Could not create the account.'), 'error');
@@ -7729,6 +7794,104 @@
         showToast(`${label} is no longer completed. It's off payroll and back on ${who ? `${who}'s` : "the driver's"} open loads.`, 'success');
       }
     }
+
+    // ---------------------------------------------------------------------------
+    // Terms of Use. Shown before anyone signs up, and once to every signed-in account
+    // that hasn't agreed to this version yet. Each agreement is saved with the time.
+    // Change TERMS_VERSION when the terms text changes to ask everyone again.
+    // ---------------------------------------------------------------------------
+    const TERMS_VERSION = '2026-12-16b';
+    const TERMS_PENDING_KEY = 'livestock_terms_pending';
+    let termsResolve = null;
+    function showTermsModal() {
+      if (termsResolve) termsResolve(false);
+      const box = document.getElementById('terms-agree-box');
+      if (box) box.checked = false;
+      document.getElementById('terms-agree-btn').disabled = true;
+      document.getElementById('terms-body').scrollTop = 0;
+      document.getElementById('terms-modal').classList.remove('hidden');
+      return new Promise(resolve => {
+        termsResolve = resolve;
+      });
+    }
+    function resolveTerms(ok) {
+      if (ok && !document.getElementById('terms-agree-box')?.checked) return;
+      document.getElementById('terms-modal').classList.add('hidden');
+      const r = termsResolve;
+      termsResolve = null;
+      if (r) r(Boolean(ok));
+    }
+    // Before creating an account: must agree first; remembered until the account exists
+    async function agreeToTermsBeforeSignUp() {
+      const ok = await showTermsModal();
+      if (!ok) {
+        showToast('You need to agree to the Terms of Use to create an account.', 'error');
+        return false;
+      }
+      try {
+        localStorage.setItem(TERMS_PENDING_KEY, JSON.stringify({ v: TERMS_VERSION, at: new Date().toISOString() }));
+      } catch (e) {}
+      return true;
+    }
+    async function recordTermsAcceptance(user) {
+      const { error } = await supabase
+        .from('terms_acceptances')
+        .upsert({ user_id: user.id, terms_version: TERMS_VERSION, user_agent: navigator.userAgent.slice(0, 300) }, { onConflict: 'user_id,terms_version' });
+      return !error;
+    }
+    // Signed in: make sure this account has agreed to the current terms
+    let termsChecking = false;
+    const termsOkFor = new Set();
+    async function ensureTermsAccepted() {
+      const user = await getCurrentUser();
+      if (!user || termsOkFor.has(user.id) || termsChecking) return;
+      termsChecking = true;
+      try {
+        const { data, error } = await supabase
+          .from('terms_acceptances')
+          .select('terms_version')
+          .eq('user_id', user.id)
+          .eq('terms_version', TERMS_VERSION)
+          .maybeSingle();
+        if (error) return; // can't check right now: try again next time
+        if (data) {
+          termsOkFor.add(user.id);
+          return;
+        }
+        let pending = null;
+        try {
+          pending = JSON.parse(localStorage.getItem(TERMS_PENDING_KEY) || 'null');
+        } catch (e) {}
+        if (pending && pending.v === TERMS_VERSION) {
+          if (await recordTermsAcceptance(user)) {
+            termsOkFor.add(user.id);
+            try {
+              localStorage.removeItem(TERMS_PENDING_KEY);
+            } catch (e) {}
+            return;
+          }
+        }
+        const ok = await showTermsModal();
+        if (ok && (await recordTermsAcceptance(user))) {
+          termsOkFor.add(user.id);
+          return;
+        }
+        if (ok) {
+          showToast('Could not save your agreement. Check your connection and try again.', 'error');
+          return;
+        }
+        showToast('You need to agree to the Terms of Use to use the app. You have been signed out.', 'error');
+        forgetDispatcherUnlock();
+        await supabase.auth.signOut();
+        clearTenant();
+        uiState.session = { role: null, driverId: null };
+        switchActiveView('login');
+        await updateSupabaseAuthUI();
+      } finally {
+        termsChecking = false;
+      }
+    }
+    window.resolveTerms = resolveTerms;
 
     // Asks for the dispatcher PIN again before a protected change. Resolves true/false.
     let pinCheckResolve = null;
