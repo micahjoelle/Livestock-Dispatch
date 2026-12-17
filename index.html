@@ -3970,22 +3970,22 @@
     // work for every company without the key ever being in this page.
     const gmapsKey = () => 'locked';
 
-    // Clemens in Hatfield, PA unless the load says it's going to the Michigan plant.
+    // A load that names Clemens goes to Hatfield, PA unless it says the Michigan plant.
     // Any other plant keeps whatever name and address the sheet gave it.
     export function resolveDropOff(destination, destinationAddress, notes = '', moveNumber = null) {
       const dest = String(destination || '').trim();
       const addr = String(destinationAddress || '').trim();
-      // No drop-off and no Move #: probably not a Clemens load, so leave it blank
-      if (!dest && !addr && moveNumber !== null && !normalizeMoveKey(moveNumber)) return { destination: '', destinationAddress: '' };
+      // No drop-off written: leave it blank (the load card flags it red) instead of guessing a plant
+      if (!dest && !addr) return { destination: '', destinationAddress: '' };
       const plantText = `${dest} ${addr}`;
       const toMichigan =
         /\b(?:michigan|coldwater)\b/i.test(`${plantText} ${notes || ''}`) || /\bMI\b/.test(plantText);
-      const isClemens = !dest || /\b(?:clemens|hatfield)\b/i.test(dest);
+      const isClemens = /\b(?:clemens|hatfield)\b/i.test(dest);
       if (toMichigan && (isClemens || /\bcoldwater\b/i.test(plantText))) {
         return { destination: CLEMENS_PLANTS.coldwater.name, destinationAddress: addr || CLEMENS_PLANTS.coldwater.address };
       }
       if (isClemens) {
-        return { destination: !dest || /^clemens$/i.test(dest) ? CLEMENS_PLANTS.hatfield.name : dest, destinationAddress: addr || CLEMENS_PLANTS.hatfield.address };
+        return { destination: /^clemens$/i.test(dest) ? CLEMENS_PLANTS.hatfield.name : dest, destinationAddress: addr || CLEMENS_PLANTS.hatfield.address };
       }
       const known = KNOWN_PLANTS.find(p => p.match.test(dest));
       if (known) return { destination: known.name, destinationAddress: addr || known.address };
@@ -4761,7 +4761,7 @@
        - Copy the complete, untruncated dispatch text block for each load into rawClipping.
     4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").
     5. Text messages & screenshots: The input may be a casual text message or a phone screenshot instead of a dispatch sheet (e.g. "Load at Jon Stauffer at 5, load 170 for leidys at 9"). Each "load at <farm> at <time>" is one load: pickupFarm is the farm, pickupTime is the time. Times are a.m. unless the message says pm/afternoon/evening. A bare number of animals ("170", "load 170") is the head count; put it in livestock (e.g. "170 Market Hogs"). "for <plant>" or "to <plant>" is the destination (e.g. "leidys" means "Leidy's LLC"). "at 9" after the destination is the dropoffTime. Words like "tomorrow" or a weekday mean that date relative to today (${today}).${aheadNote} Ignore phone UI text (names, timestamps of the messages, "Delivered", keyboard, battery, etc.).
-    6. Destination rule: On a printed dispatch sheet (PDF), a load with a Move Number (a long number) goes to Clemens Food Group in Hatfield, PA (unless it explicitly says Michigan/Coldwater). For a screenshot, photo or text message, use ONLY the destination actually written; if no drop-off is written, return destination "" and destinationAddress "". Never guess Clemens or any other plant.
+    6. Destination rule: Use ONLY the drop-off (plant) actually written for that load, on any sheet, screenshot, photo or text message. If no drop-off is written, return destination "" and destinationAddress "". Never guess Clemens or any other plant, even when the load has a Move Number.
     8. Times: pickupTime and dropoffTime must be times actually written for that load. If a time is not written, return "". Never fill in 9:00, 6:00 or any estimated time.
     7. Culls: If a load has culls (cull sows/hogs riding with the load), ALWAYS include them in the livestock field with the count, e.g. "160 Market Hogs + 8 Culls", and keep the cull line in rawClipping. Never drop culls.`;
 
@@ -4969,9 +4969,6 @@
             cleanDestAddr = '';
           }
 
-          // A load with a Move # always goes to Clemens (Hatfield, unless it says Michigan).
-          // A load with no Move # is probably going somewhere else, so don't assume Clemens.
-          const hasMoveNumber = Boolean(normalizeMoveKey(raw.moveNumber));
           // Screenshots, photos and typed text: only use a drop-off that is actually written
           const clipText = String(raw.rawClipping || '').toLowerCase();
           if (!fromPdfSheet && cleanDest) {
@@ -4982,15 +4979,8 @@
               cleanDestAddr = '';
             }
           }
-          if (hasMoveNumber && fromPdfSheet) {
-            const toMichigan = /\b(?:michigan|coldwater)\b|\bMI\b/i.test(`${cleanDest} ${cleanDestAddr} ${raw.rawClipping || ''}`);
-            cleanDest = 'Clemens';
-            if (!toMichigan) cleanDestAddr = '';
-          }
-          const dropOff =
-            !cleanDest && !cleanDestAddr && !(hasMoveNumber && fromPdfSheet)
-              ? { destination: '', destinationAddress: '' }
-              : resolveDropOff(cleanDest, cleanDestAddr, raw.rawClipping);
+          // Only use a drop-off that is written on the load; if none, leave it blank (flagged red)
+          const dropOff = resolveDropOff(cleanDest, cleanDestAddr, raw.rawClipping);
           if (!dropOff.destination) noDestinationCount += 1;
           const pickupTime = normalizeTo24Hr(raw.pickupTime, '');
           const dropoffTime = normalizeTo24Hr(raw.dropoffTime, '');
@@ -5902,10 +5892,15 @@
             </div>
             <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
               <div class="flex justify-between gap-2 font-extrabold text-slate-900">
-                <span>A: ${escapeHtml(load.destination)}</span>
+                <span>A: ${load.destination ? escapeHtml(load.destination) : '<span class="text-red-700">&mdash;</span>'}</span>
                 <span class="text-emerald-700 shrink-0">${window.__modMath.dropoffDayLabel(load) ? `${escapeHtml(window.__modMath.dropoffDayLabel(load))} ` : ''}${escapeHtml(formatTime12Hr(load.dropoffTime))}</span>
               </div>
               ${load.destinationAddress ? `<div class="text-slate-500 mt-0.5">${escapeHtml(load.destinationAddress)}</div>` : ''}
+              ${
+                !load.destination && !load.destinationAddress
+                  ? `<button type="button" data-id="${id}" onclick="openLoadModal(this.dataset.id)" class="mt-1.5 inline-flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg cursor-pointer">&#9888; No drop-off &mdash; tap to add</button>`
+                  : ''
+              }
             </div>
           </div>
 
