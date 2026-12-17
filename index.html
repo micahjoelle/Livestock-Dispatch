@@ -5494,11 +5494,23 @@
           </div>`);
       }
 
-      // Drafts (drivers can't see them yet) in their own section, apart from Live loads
-      const drafts = filtered.filter(l => !l.published && !l.completed && !l.paidAt);
-      const live = filtered.filter(l => !drafts.includes(l));
+      // Three sections: Unassigned (no driver), Drafts (drivers can't see them yet), Live
+      const noDriver = l => !l.driverId || l.driverId === OVERFLOW;
+      const unassigned = filtered.filter(l => noDriver(l) && !l.completed && !l.paidAt);
+      const drafts = filtered.filter(l => !unassigned.includes(l) && !l.published && !l.completed && !l.paidAt);
+      const live = filtered.filter(l => !unassigned.includes(l) && !drafts.includes(l));
+      if (unassigned.length) {
+        const liveCount = unassigned.filter(l => l.published).length;
+        header(`<div class="flex flex-wrap items-center justify-between gap-2 bg-rose-50 border-2 border-rose-400 rounded-2xl px-4 py-2.5">
+            <div class="flex items-center gap-2">
+              <span class="bg-rose-700 text-white text-[11px] font-black px-2.5 py-0.5 rounded-full uppercase">Unassigned</span>
+              <span class="font-extrabold text-rose-950 text-sm">${unassigned.length} load${unassigned.length === 1 ? '' : 's'} with no driver${liveCount ? ` (${liveCount} already pushed live)` : ''}</span>
+            </div>
+          </div>`);
+        newFirst(unassigned).forEach(l => addCard(l));
+      }
       if (drafts.length) {
-        header(`<div class="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border-2 border-amber-400 rounded-2xl px-4 py-2.5">
+        header(`<div class="${unassigned.length ? 'mt-3 ' : ''}flex flex-wrap items-center justify-between gap-2 bg-amber-50 border-2 border-amber-400 rounded-2xl px-4 py-2.5">
             <div class="flex items-center gap-2">
               <span class="bg-amber-500 text-slate-950 text-[11px] font-black px-2.5 py-0.5 rounded-full uppercase">Drafts</span>
               <span class="font-extrabold text-amber-950 text-sm">${drafts.length} draft load${drafts.length === 1 ? '' : 's'}: not on drivers' phones yet</span>
@@ -5507,7 +5519,7 @@
         newFirst(drafts).forEach(l => addCard(l));
       }
       if (live.length) {
-        header(`<div class="${drafts.length ? 'mt-3 ' : ''}flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border-2 border-emerald-500 rounded-2xl px-4 py-2.5">
+        header(`<div class="${drafts.length || unassigned.length ? 'mt-3 ' : ''}flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border-2 border-emerald-500 rounded-2xl px-4 py-2.5">
             <div class="flex items-center gap-2">
               <span class="bg-emerald-600 text-white text-[11px] font-black px-2.5 py-0.5 rounded-full uppercase">Live</span>
               <span class="font-extrabold text-emerald-950 text-sm">${live.length} load${live.length === 1 ? '' : 's'} on drivers' phones${live.some(l => l.completed) ? ' (including completed)' : ''}</span>
