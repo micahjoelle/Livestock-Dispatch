@@ -983,7 +983,7 @@
             <select id="field-driver" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold"></select>
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <div>
             <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Pickup Time (P)</label>
             <input type="time" id="field-pickup-time" value="06:00" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
@@ -991,6 +991,13 @@
           <div>
             <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Delivery Time (A)</label>
             <input type="time" id="field-dropoff-time" value="09:00" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+          </div>
+          <div class="col-span-2 sm:col-span-1">
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Drop-Off Date <span class="normal-case font-semibold text-slate-400">(if a later day)</span></label>
+            <div class="flex gap-1.5">
+              <input type="date" id="field-dropoff-date" title="Leave blank if it's dropped off the same day as pickup (or the next morning, overnight)" class="w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 font-bold" />
+              <button type="button" onclick="document.getElementById('field-dropoff-date').value=''" title="Same day as pickup" class="shrink-0 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-2.5 text-xs font-extrabold text-slate-700 cursor-pointer">Clear</button>
+            </div>
           </div>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1804,7 +1811,14 @@
       }, type === 'error' ? 8000 : 4000);
     }
 
+    // Drop-off on a later day than pickup: e.g. "Thu 12/18" (empty when it's the same day)
+    export function dropoffDayLabel(load) {
+      if (!load || !load.dropoffDate || load.dropoffDate === load.date) return '';
+      return formatDisplayDate(load.dropoffDate);
+    }
+
     window.__modMath = {
+      dropoffDayLabel,
       PAY_TYPE_LABELS,
       driverPaysShown,
       driverPayForLoad,
@@ -2088,6 +2102,7 @@
       const row = mapLoadToDbRowBase(load, companyId);
       // Only sent when known, so the app still saves if the outside_driver column isn't added yet
       if (load.outsideDriver !== undefined) row.outside_driver = String(load.outsideDriver || '').trim() || null;
+      if (load.dropoffDate !== undefined) row.dropoff_date = load.dropoffDate && load.dropoffDate > (load.date || '') ? load.dropoffDate : null;
       return row;
     }
     function mapLoadToDbRowBase(load, companyId) {
@@ -2163,6 +2178,7 @@
         createdAt: row.created_at || null, // when the load was first put on the board
         // Outside (non-company) driver a load was given to. undefined = column not in the database yet
         outsideDriver: row.outside_driver === undefined ? undefined : row.outside_driver || null,
+        dropoffDate: row.dropoff_date === undefined ? undefined : row.dropoff_date || null, // later drop-off day, if any
         standingNote: row.standing_note || '' // only filled in for the driver's own portal
       };
     }
@@ -3142,6 +3158,11 @@
         e = s + drive;
       }
       if (e <= s) e += 1440;
+      // Drop-off a day or more after pickup
+      if (load.dropoffDate && load.dropoffDate > load.date && hasTime(load.dropoffTime)) {
+        const extraDays = isoToDayNumber(load.dropoffDate) - day;
+        if (extraDays > 0) e = Math.max(e, extraDays * 1440 + timeToMinutes(load.dropoffTime));
+      }
       return { s, e, absStart: day * 1440 + s, absEnd: day * 1440 + e, day };
     }
 
@@ -5648,7 +5669,7 @@
             free.length
               ? `<span class="text-emerald-700">${free.length} driver${free.length === 1 ? '' : 's'} free</span>`
               : '<span class="text-red-700">No driver has time</span>'
-          } <span class="text-slate-500 font-semibold">(${escapeHtml(formatDisplayDate(load.date))}, ${escapeHtml(formatTime12Hr(load.pickupTime) || 'no time')} &rarr; ${escapeHtml(formatTime12Hr(load.dropoffTime) || 'no time')})</span></summary>
+          } <span class="text-slate-500 font-semibold">(${escapeHtml(formatDisplayDate(load.date))}, ${escapeHtml(formatTime12Hr(load.pickupTime) || 'no time')} &rarr; ${window.__modMath.dropoffDayLabel(load) ? `${escapeHtml(window.__modMath.dropoffDayLabel(load))} ` : ''}${escapeHtml(formatTime12Hr(load.dropoffTime) || 'no time')})</span></summary>
           <div class="mt-1.5">${rows.map(line).join('')}</div>
           ${
             isUnassigned
@@ -5784,7 +5805,7 @@
             <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
               <div class="flex justify-between gap-2 font-extrabold text-slate-900">
                 <span>A: ${escapeHtml(load.destination)}</span>
-                <span class="text-emerald-700 shrink-0">${escapeHtml(formatTime12Hr(load.dropoffTime))}</span>
+                <span class="text-emerald-700 shrink-0">${window.__modMath.dropoffDayLabel(load) ? `${escapeHtml(window.__modMath.dropoffDayLabel(load))} ` : ''}${escapeHtml(formatTime12Hr(load.dropoffTime))}</span>
               </div>
               ${load.destinationAddress ? `<div class="text-slate-500 mt-0.5">${escapeHtml(load.destinationAddress)}</div>` : ''}
             </div>
@@ -6806,7 +6827,8 @@
             ? dayLoads
                 .map(l => {
                   const [statusText, statusCls] = weekLoadStatus(l);
-                  const time = `${escapeHtml(formatTime12Hr(l.pickupTime))} → ${escapeHtml(formatTime12Hr(l.dropoffTime))}`;
+                  const dropDay = window.__modMath.dropoffDayLabel(l);
+                  const time = `${escapeHtml(formatTime12Hr(l.pickupTime))} → ${dropDay ? `${escapeHtml(dropDay)} ` : ''}${escapeHtml(formatTime12Hr(l.dropoffTime))}`;
                   const tag = forPrint ? 'div' : 'button';
                   const clickAttrs = forPrint
                     ? ''
@@ -7001,7 +7023,7 @@
         `Pickup: ${l.pickupFarm || 'TBD'}${l.pickupTime ? ` at ${formatTime12Hr(l.pickupTime)}` : ''}`,
         l.pickupAddress ? `Address: ${l.pickupAddress}` : '',
         l.farmerPhone ? `Farmer phone: ${l.farmerPhone}` : '',
-        `Drop-off: ${l.destination || 'TBD'}${l.dropoffTime ? ` at ${formatTime12Hr(l.dropoffTime)}` : ''}`,
+        `Drop-off: ${l.destination || 'TBD'}${window.__modMath.dropoffDayLabel(l) ? ` on ${window.__modMath.dropoffDayLabel(l)}` : ''}${l.dropoffTime ? ` at ${formatTime12Hr(l.dropoffTime)}` : ''}`,
         l.destinationAddress ? `Drop-off address: ${l.destinationAddress}` : '',
         l.livestock ? `Livestock: ${l.livestock}` : '',
         culls ? `CULLS ON THIS LOAD${culls.count ? `: ${culls.count}` : ''}` : '',
@@ -7475,6 +7497,7 @@
                 <span class="text-xs font-black uppercase text-emerald-700">Delivery (A)</span>
                 <span class="font-black text-slate-900">${escapeHtml(formatTime12Hr(load.dropoffTime))}</span>
               </div>
+              ${window.__modMath.dropoffDayLabel(load) ? `<div class="text-xs font-black text-red-700 uppercase">&#128197; Drop off ${escapeHtml(window.__modMath.dropoffDayLabel(load))}: not the pickup day</div>` : ''}
               <div class="font-extrabold text-slate-900 text-base">${escapeHtml(load.destination)}</div>
               ${load.destinationAddress ? `<div class="text-xs text-slate-600">${escapeHtml(load.destinationAddress)}</div>` : ''}
               ${routeOptionsHtml(load)}
@@ -9293,6 +9316,7 @@
       driverSelect.value = [...driverSelect.options].some(o => o.value === wantedDriver) ? wantedDriver : OVERFLOW;
       setVal('field-pickup-time', existing ? existing.pickupTime : '06:00');
       setVal('field-dropoff-time', existing ? existing.dropoffTime : '09:00');
+      setVal('field-dropoff-date', existing && existing.dropoffDate && existing.dropoffDate > existing.date ? existing.dropoffDate : '');
       setVal('field-pickup-farm', existing ? existing.pickupFarm : '');
       setVal('field-farmer-phone', existing ? existing.farmerPhone : '');
       setVal('field-pickup-address', existing ? existing.pickupAddress : '');
@@ -9578,6 +9602,12 @@
       const rawMove = val('field-move-number').trim();
       const moveNumber = rawMove.replace(/\D/g, '').length >= 4 ? rawMove.replace(/\D/g, '') : rawMove;
       const date = val('field-date') || todayLocalIso();
+      const rawDropDate = val('field-dropoff-date');
+      if (rawDropDate && rawDropDate < date) {
+        showToast('The drop-off date is before the pickup date. Fix it or clear it.', 'error');
+        return;
+      }
+      const dropoffDate = rawDropDate && rawDropDate > date ? rawDropDate : null;
       const driverChoice = val('field-driver') || OVERFLOW;
       if (existingLoad && existingLoad.completed && driverChoice !== existingLoad.driverId) {
         const ok = await askDispatcherPin(
@@ -9610,6 +9640,7 @@
         date,
         pickupTime: val('field-pickup-time'),
         dropoffTime: val('field-dropoff-time'),
+        dropoffDate,
         pickupFarm: farmName,
         pickupAddress: val('field-pickup-address').trim(),
         farmerPhone: val('field-farmer-phone').trim(),
