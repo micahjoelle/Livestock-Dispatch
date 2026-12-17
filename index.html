@@ -209,9 +209,14 @@
       display: flex; flex-direction: column; width: 100%; max-width: 64rem;
       max-height: 92vh; margin: 0 !important; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);
     }
+    /* Phones: fit inside the part of the screen the browser bars leave, so the top isn't cut off */
+    @supports (height: 100dvh) {
+      .panel-overlay > section { max-height: calc(100dvh - 2rem); }
+    }
     .panel-overlay > section.hidden { display: none; }
-    .panel-overlay > section > :first-child { flex-shrink: 0; }
-    .panel-overlay > section > :not(:first-child) { overflow-y: auto; min-height: 0; max-height: none; }
+    /* Header and button rows always show in full; only the last part (the list) scrolls */
+    .panel-overlay > section > * { flex-shrink: 0; }
+    .panel-overlay > section > :last-child { flex-shrink: 1; overflow-y: auto; min-height: 0; max-height: none; }
     body:has(.panel-overlay > section:not(.hidden)) { overflow: hidden; }
     @media print {
       .panel-overlay { position: static !important; display: block !important; padding: 0 !important; background: none !important; backdrop-filter: none !important; }
@@ -890,7 +895,7 @@
     <!-- Overflow / Unassigned Pool -->
     <div class="panel-overlay" onclick="if (event.target === this) closeMenuPanels()">
     <section id="overflow-pool-section" class="hidden bg-rose-50 border-2 border-rose-300 rounded-2xl overflow-hidden no-print">
-      <div class="bg-rose-800 text-white px-5 py-3 flex items-center justify-between">
+      <div class="relative bg-rose-800 text-white pl-4 sm:pl-5 pr-16 py-3 flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <span class="font-extrabold text-sm sm:text-base">Unassigned / Overflow Loads</span>
           <span id="overflow-count-badge" class="bg-white text-rose-900 font-black text-xs px-2.5 py-0.5 rounded-full">0</span>
@@ -909,11 +914,12 @@
             onclick="toggleOverflowSection()"
             id="overflow-toggle-btn"
             aria-label="Close"
-            class="text-white/80 hover:text-white px-2.5 py-1 rounded-lg bg-white/10 font-bold cursor-pointer"
+            title="Close"
+            class="absolute top-2 right-3 z-10 w-10 h-10 flex items-center justify-center text-white text-lg rounded-lg bg-white/15 hover:bg-white/30 font-black cursor-pointer"
           >&#10005;</button>
         </div>
       </div>
-      <div class="px-4 pt-4 flex flex-wrap items-center gap-2">
+      <div class="px-4 pt-3 pb-3 border-b border-rose-200 flex flex-wrap items-center gap-2">
         <span class="text-xs font-extrabold text-rose-900">Give these to a driver (only loads they have time for):</span>
         <select id="overflow-fill-driver" class="rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-bold"></select>
         <button type="button" onclick="fillDriverFromOverflow(document.getElementById('overflow-fill-driver').value)" class="bg-rose-700 hover:bg-rose-600 text-white font-extrabold text-xs px-3 py-1.5 rounded-lg cursor-pointer">&#128229; Auto-Fill</button>
