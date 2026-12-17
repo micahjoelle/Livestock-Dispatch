@@ -222,7 +222,11 @@
     .panel-overlay > section > * { flex-shrink: 0; }
     .panel-overlay > section > :last-child { flex-shrink: 1; overflow-y: auto; min-height: 0; max-height: none; }
     body:has(.panel-overlay > section:not(.hidden)) { overflow: hidden; }
+    .print-only { display: none; }
     @media print {
+      .print-only { display: block !important; }
+      /* Pay sheet: everyone's loads print, even if their name wasn't clicked open */
+      [data-pay-loads].hidden { display: block !important; }
       .panel-overlay { position: static !important; display: block !important; padding: 0 !important; background: none !important; backdrop-filter: none !important; }
       .panel-overlay > section { max-height: none !important; box-shadow: none !important; }
       .panel-overlay > section > :not(:first-child) { overflow: visible !important; }
@@ -5273,6 +5277,26 @@
     }
     Object.assign(window, { shiftBoardWeek, goToBoardWeek, mixInNewLoads, forceLoadToDriver });
 
+    // Pay sheet: each person's loads stay hidden until their name is clicked
+    // (printing always shows them). Remembered while the page is open.
+    const payOpen = new Set();
+    function togglePayLoads(key) {
+      const open = !payOpen.has(key);
+      if (open) payOpen.add(key);
+      else payOpen.delete(key);
+      document.querySelectorAll('[data-pay-loads]').forEach(el => {
+        if (el.dataset.payLoads !== key) return;
+        el.classList.toggle('hidden', !open);
+        el.classList.toggle('print:block', !open);
+      });
+      document.querySelectorAll('[data-key]').forEach(btn => {
+        if (btn.dataset.key !== key) return;
+        const caret = btn.querySelector('.pay-caret');
+        if (caret) caret.innerHTML = open ? '&#9660;' : '&#9654;';
+      });
+    }
+    window.togglePayLoads = togglePayLoads;
+
     export function renderDispatcherDashboard() {
       renderBoardWeekBar();
       renderBatchReviewBanner();
@@ -5927,7 +5951,8 @@
       const tag = mondayIso === thisWeek ? ' (this week)' : mondayIso === lastWeek ? ' (last week)' : '';
       return `Week of ${f(start)} - ${f(end)}${tag}`;
     }
-    const selectedPayWeek = () => document.getElementById('payroll-week-filter')?.value || 'ALL';
+    // While printing, uiState.payPrintWeek holds the pay week being printed
+    const selectedPayWeek = () => uiState.payPrintWeek || document.getElementById('payroll-week-filter')?.value || 'ALL';
 
     // Unpaid completed loads (not on hold) from weeks before this one
     // Calendar pick in Driver Pay: show any week, including loads already paid
@@ -6143,7 +6168,14 @@
       const carriedAll =
         week === 'ALL' ? [] : getUnpaidCompletedLoads('ALL', 'ALL').filter(l => payWeekOf(l.date) && payWeekOf(l.date) < week);
 
-      container.innerHTML = historyChipsHtml() + payWeekChipsHtml(week);
+      container.innerHTML =
+        historyChipsHtml() +
+        payWeekChipsHtml(week) +
+        (week !== 'ALL'
+          ? `<div class="print-only font-black text-base text-slate-900">Pay week: ${escapeHtml(payWeekLabel(week).replace('Week of ', ''))}${
+              carriedAll.length ? ' (plus loads from earlier weeks not paid yet)' : ''
+            }</div>`
+          : '');
       driversToShow.forEach(drv => {
         const byDate = (a, b) => (a.date || '').localeCompare(b.date || '');
         const drvCompleted = completedLoads.filter(l => l.driverId === drv.id).sort(byDate);
@@ -6202,7 +6234,10 @@
         block.innerHTML = `
           <div class="bg-slate-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
             <div>
-              <button type="button" data-id="${escapeHtml(drv.id)}" onclick="openDriverHistory(this.dataset.id)" title="See ${escapeHtml(drv.name)}'s load history" class="font-black text-slate-900 text-base underline decoration-dotted underline-offset-4 hover:text-emerald-800 cursor-pointer">${escapeHtml(drv.name)} &#128197;</button>
+              <button type="button" data-key="drv:${escapeHtml(drv.id)}" onclick="togglePayLoads(this.dataset.key)" title="Show or hide ${escapeHtml(drv.name)}'s loads" class="font-black text-slate-900 text-base hover:text-emerald-800 cursor-pointer">
+                <span class="pay-caret inline-block w-4 no-print">${payOpen.has(`drv:${drv.id}`) ? '&#9660;' : '&#9654;'}</span>${escapeHtml(drv.name)}
+              </button>
+              <button type="button" data-id="${escapeHtml(drv.id)}" onclick="openDriverHistory(this.dataset.id)" title="See ${escapeHtml(drv.name)}'s load history" class="no-print ml-1 text-sm hover:scale-110 cursor-pointer">&#128197;</button>
               <span class="text-xs font-bold text-slate-600 ml-2">(${trailerRuns} completed run${trailerRuns === 1 ? '' : 's'}${drvCarried.length ? `, ${drvCarried.length} still unpaid from earlier` : ''}${held.length ? `, ${held.length} on hold` : ''})</span>
             </div>
             <div class="flex items-center gap-3 flex-wrap">
@@ -6237,7 +6272,7 @@
               </button>
             </div>
           </div>
-          <div class="overflow-x-auto">
+          <div data-pay-loads="drv:${escapeHtml(drv.id)}" class="overflow-x-auto ${payOpen.has(`drv:${drv.id}`) ? '' : 'hidden print:block'}">
             <table class="w-full text-left text-xs">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-extrabold">
                 <tr>
@@ -6281,7 +6316,7 @@
             block.innerHTML = `
               <div class="bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200">
                 <div>
-                  <span class="font-black text-indigo-950 text-base">&#128666; ${escapeHtml(name)}</span>
+                  <button type="button" data-key="out:${escapeHtml(name.toLowerCase())}" onclick="togglePayLoads(this.dataset.key)" title="Show or hide ${escapeHtml(name)}'s loads" class="font-black text-indigo-950 text-base hover:text-indigo-700 cursor-pointer"><span class="pay-caret inline-block w-4 no-print">${payOpen.has(`out:${name.toLowerCase()}`) ? '&#9660;' : '&#9654;'}</span>&#128666; ${escapeHtml(name)}</button>
                   ${(() => {
                     const ph = loads.find(l => l.outsideDriverPhone)?.outsideDriverPhone;
                     return ph ? `<a href="tel:${escapeHtml(ph)}" class="text-xs font-bold text-indigo-800 underline ml-1">${escapeHtml(ph)}</a>` : '';
@@ -6297,7 +6332,7 @@
                   <button type="button" data-name="${escapeHtml(name)}" onclick="requestMarkOutsidePaid(this.dataset.name)" class="no-print bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs px-3 py-1.5 rounded-lg cursor-pointer">Mark ${escapeHtml(name.split(' ')[0])} Paid</button>
                 </div>
               </div>
-              <div class="overflow-x-auto">
+              <div data-pay-loads="out:${escapeHtml(name.toLowerCase())}" class="overflow-x-auto ${payOpen.has(`out:${name.toLowerCase()}`) ? '' : 'hidden print:block'}">
                 <table class="w-full text-left text-xs">
                   <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-extrabold">
                     <tr><th class="py-2 px-3">Date</th><th class="py-2 px-3">Move #</th><th class="py-2 px-3">Pickup Farm &rarr; Drop-Off</th><th class="py-2 px-3 text-right">Miles</th><th class="py-2 px-3 text-right">Load Pay</th><th class="py-2 px-3 no-print">Fix</th></tr>
@@ -9348,15 +9383,50 @@
 
     // Header "Print Pay Sheet" prints whatever driver is picked in the dropdown;
     // a driver's own "Print" button picks that driver first.
+    // Prints one pay week (the one picked) plus any earlier loads still unpaid.
+    // Later weeks and already-paid loads are left off. With "All Weeks" picked, it
+    // prints the latest week before this one that has unpaid loads (usually last week).
     function printDriverPayrollSheet(driverId = null) {
       uiState.payrollOpen = true; // the pay sheet has to be open to print
-      renderCompletedPayrollSection();
       const sel = document.getElementById('payroll-driver-filter');
-      if (sel && driverId) {
-        sel.value = driverId;
-        renderCompletedPayrollSection();
+      if (sel && driverId) sel.value = driverId;
+      renderCompletedPayrollSection();
+
+      const weekOf = window.__payWeekOf;
+      let week = document.getElementById('payroll-week-filter')?.value || 'ALL';
+      if (week === 'ALL') {
+        const thisWeek = weekOf(todayLocalIso());
+        const who = sel?.value || 'ALL';
+        const unpaidWeeks = [
+          ...new Set(
+            appState.loads
+              .filter(l => l.completed && !l.paidAt && (who === 'ALL' || l.driverId === who || (who === 'ALL' && l.outsideDriver)))
+              .map(l => weekOf(l.date))
+              .filter(Boolean)
+          )
+        ].sort();
+        week = unpaidWeeks.filter(w => w < thisWeek).pop() || (unpaidWeeks.includes(thisWeek) ? thisWeek : unpaidWeeks[0]) || thisWeek;
+        const [y, m, d] = week.split('-').map(Number);
+        const f = dt => dt.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' });
+        showToast(
+          `Printing pay week ${f(new Date(y, m - 1, d))} - ${f(new Date(y, m - 1, d + 6))} plus earlier unpaid loads. Pick a week first to print a different one.`,
+          'info'
+        );
       }
+      uiState.payPrintWeek = week;
+      renderCompletedPayrollSection();
+
+      let restored = false;
+      const restore = () => {
+        if (restored) return;
+        restored = true;
+        uiState.payPrintWeek = null;
+        renderCompletedPayrollSection();
+      };
+      window.addEventListener('afterprint', restore, { once: true });
       window.print();
+      // Phones that don't fire "afterprint": put the screen back shortly after
+      setTimeout(restore, 1500);
     }
 
     // ---------------------------------------------------------------------------
