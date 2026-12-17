@@ -5445,46 +5445,75 @@
       }
       emptyEl.classList.add('hidden');
 
-      // Loads that came in after the week's schedule was put on get their own group
-      const cutoff = isSearching ? null : newLoadCutoffMs(boardWeekStart());
-      const fresh = cutoff === null ? [] : filtered.filter(l => isNewLoad(l, cutoff));
-      if (!fresh.length) {
+      // Search results (can include paid loads) are one plain list
+      if (isSearching) {
         filtered.forEach(load => grid.appendChild(buildLoadCardElement(load)));
         return;
       }
-      const freshIds = new Set(fresh.map(l => l.id));
-      const original = filtered.filter(l => !freshIds.has(l.id));
       const header = html => {
         const el = document.createElement('div');
         el.className = 'col-span-full';
         el.innerHTML = html;
         grid.appendChild(el);
       };
-      header(`<div class="flex flex-wrap items-center justify-between gap-2 bg-sky-50 border-2 border-sky-500 rounded-2xl px-4 py-3">
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="bg-sky-600 text-white text-[11px] font-black px-2.5 py-0.5 rounded-full uppercase">&#127381; New Loads</span>
-              <span class="font-extrabold text-sky-950 text-sm">${fresh.length} load${fresh.length === 1 ? '' : 's'} added after this week's schedule was put on</span>
-            </div>
-            <div class="text-[11px] font-semibold text-sky-900 mt-0.5">Newest first. When you've worked them in, tap Mix In so they join the rest of the week.</div>
-          </div>
-          <button type="button" onclick="mixInNewLoads()" class="bg-white hover:bg-sky-100 border border-sky-500 text-sky-900 text-xs font-extrabold px-3 py-2 rounded-lg cursor-pointer">Mix In With Week</button>
-        </div>`);
-      fresh
-        .slice()
-        .sort((a, b) => String(b.createdAt || '9').localeCompare(String(a.createdAt || '9')) || (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''))
-        .forEach(load => {
-          const card = buildLoadCardElement(load, { showAvailability: true });
+
+      // Loads that came in after the week's schedule was put on are marked NEW and
+      // listed first in their section (Draft or Live)
+      const cutoff = isSearching ? null : newLoadCutoffMs(boardWeekStart());
+      const isFresh = l => cutoff !== null && isNewLoad(l, cutoff);
+      const fresh = filtered.filter(isFresh);
+      const byAdded = (a, b) =>
+        String(b.createdAt || '9').localeCompare(String(a.createdAt || '9')) ||
+        (a.date || '').localeCompare(b.date || '') ||
+        (a.pickupTime || '').localeCompare(b.pickupTime || '');
+      const addCard = (load, opts = {}) => {
+        if (isFresh(load)) {
+          const card = buildLoadCardElement(load, { showAvailability: true, ...opts });
           card.classList.add('ring-2', 'ring-sky-400');
           card.insertAdjacentHTML(
             'afterbegin',
             `<div class="-mt-1 mb-1 text-[11px] font-black text-sky-800">&#127381; NEW &bull; added ${escapeHtml(loadAddedLabel(load))}</div>`
           );
           grid.appendChild(card);
-        });
-      if (original.length) {
-        header(`<div class="pt-2 border-t-2 border-slate-200 text-xs font-extrabold uppercase tracking-wider text-slate-600">Week's Schedule (${original.length} load${original.length === 1 ? '' : 's'})</div>`);
-        original.forEach(load => grid.appendChild(buildLoadCardElement(load)));
+        } else {
+          grid.appendChild(buildLoadCardElement(load, opts));
+        }
+      };
+      const newFirst = list => [...list.filter(isFresh).sort(byAdded), ...list.filter(l => !isFresh(l))];
+
+      if (fresh.length) {
+        header(`<div class="flex flex-wrap items-center justify-between gap-2 bg-sky-50 border-2 border-sky-500 rounded-2xl px-4 py-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="bg-sky-600 text-white text-[11px] font-black px-2.5 py-0.5 rounded-full uppercase">&#127381; New Loads</span>
+                <span class="font-extrabold text-sky-950 text-sm">${fresh.length} load${fresh.length === 1 ? '' : 's'} added after this week's schedule was put on</span>
+              </div>
+              <div class="text-[11px] font-semibold text-sky-900 mt-0.5">They're marked NEW at the top of the Draft and Live sections below. When you've worked them in, tap Mix In.</div>
+            </div>
+            <button type="button" onclick="mixInNewLoads()" class="bg-white hover:bg-sky-100 border border-sky-500 text-sky-900 text-xs font-extrabold px-3 py-2 rounded-lg cursor-pointer">Mix In With Week</button>
+          </div>`);
+      }
+
+      // Drafts (drivers can't see them yet) in their own section, apart from Live loads
+      const drafts = filtered.filter(l => !l.published && !l.completed && !l.paidAt);
+      const live = filtered.filter(l => !drafts.includes(l));
+      if (drafts.length) {
+        header(`<div class="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border-2 border-amber-400 rounded-2xl px-4 py-2.5">
+            <div class="flex items-center gap-2">
+              <span class="bg-amber-500 text-slate-950 text-[11px] font-black px-2.5 py-0.5 rounded-full uppercase">Drafts</span>
+              <span class="font-extrabold text-amber-950 text-sm">${drafts.length} draft load${drafts.length === 1 ? '' : 's'}: not on drivers' phones yet</span>
+            </div>
+          </div>`);
+        newFirst(drafts).forEach(l => addCard(l));
+      }
+      if (live.length) {
+        header(`<div class="${drafts.length ? 'mt-3 ' : ''}flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border-2 border-emerald-500 rounded-2xl px-4 py-2.5">
+            <div class="flex items-center gap-2">
+              <span class="bg-emerald-600 text-white text-[11px] font-black px-2.5 py-0.5 rounded-full uppercase">Live</span>
+              <span class="font-extrabold text-emerald-950 text-sm">${live.length} load${live.length === 1 ? '' : 's'} on drivers' phones${live.some(l => l.completed) ? ' (including completed)' : ''}</span>
+            </div>
+          </div>`);
+        newFirst(live).forEach(l => addCard(l));
       }
     }
 
