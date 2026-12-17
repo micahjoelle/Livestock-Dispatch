@@ -988,7 +988,7 @@
             <input type="text" id="field-move-number" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
           </div>
           <div>
-            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Kill / Load Date</label>
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Pickup Date</label>
             <input type="date" id="field-date" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold" />
           </div>
           <div>
@@ -3730,15 +3730,15 @@
 
     export function loadSampleEmailDispatch() {
       document.getElementById('dispatch-email-text').value =
-        'Kill Date: 03/27/2026 | Move #48210\n' +
+        'Drop-off Date: 03/27/2026 | Move #48210\n' +
         'P 05:30 Meadowbrook Swine Farm - 412 Sawmill Rd, Myerstown PA (717-555-0142)\n' +
         'A 08:30 Clemens Food Group - Hatfield, PA | 210 Market Hogs | 68 mi\n' +
         '--------------------------------------------------\n' +
-        'Kill Date: 03/27/2026 | Move #48211 | Split NAE\n' +
+        'Drop-off Date: 03/27/2026 | Move #48211 | Split NAE\n' +
         'P 07:00 Cedar Crest Barn #2 - 890 Schaeffer Rd, Lebanon PA\n' +
         'A 10:15 Clemens Food Group - Hatfield, PA | 105 NAE Hogs | 74 mi\n' +
         '--------------------------------------------------\n' +
-        'Kill Date: 03/27/2026 | Move #48211 | Split FTR\n' +
+        'Drop-off Date: 03/27/2026 | Move #48211 | Split FTR\n' +
         'P 07:30 Cedar Crest Barn #2 - 890 Schaeffer Rd, Lebanon PA\n' +
         'A 10:15 Clemens Food Group - Hatfield, PA | 95 FTR Hogs | 74 mi';
       showToast('Sample dispatch sheet loaded! Click "Extract Loads (As Draft)".', 'info');
@@ -3825,9 +3825,9 @@
       return fallback;
     }
 
-    // Only trusts a line as a date if it says "date"/"kill" or has a full year,
+    // Only trusts a line as a date if it says "date"/"drop-off" or has a full year,
     // so things like "Barn 3/4" are not mistaken for dates.
-    const DATE_CONTEXT_RE = /\b(?:date|kill|ship)\b/i;
+    const DATE_CONTEXT_RE = /\b(?:date|kill|ship|drop-?off)\b/i;
     const FULL_DATE_RE = /\b\d{1,2}\/\d{1,2}\/(?:\d{2}|\d{4})\b|\b\d{4}-\d{1,2}-\d{1,2}\b/;
     function extractDateFromLine(ln) {
       if (!DATE_CONTEXT_RE.test(ln) && !FULL_DATE_RE.test(ln)) return '';
@@ -4343,7 +4343,7 @@
     window.fillMilesForAllLoads = fillMilesForAllLoads;
 
     // Parser for "SCHEDULED HOGS TO BE PICKED UP BY" sheets (P: / A: rows):
-    //   P: <pickup date> <time> <hogs> [driver] <move #> <producer> <Y/N> <kill date>
+    //   P: <pickup date> <time> <hogs> [driver] <move #> <producer> <Y/N> <plant date>
     //   <producer name continued>
     //   A: <date> <time> <farm contact, phone, address, directions...>
     //   notes such as "FTR Sheldon 1, Hurst 2" or "split NAE ..." mixed in with the directions
@@ -4367,7 +4367,7 @@
         if (p) {
           cur = {
             pickupTime: p[2], hogs: Number(p[3]), moveNumber: p[5],
-            producer: [p[6].trim()], killDate: p[8], pickupDate: p[1],
+            producer: [p[6].trim()], plantDate: p[8], pickupDate: p[1],
             aRow: null, after: [], raw: [ln]
           };
           blocks.push(cur);
@@ -4398,8 +4398,8 @@
           moveNumber: b.moveNumber,
           splitTag: split ? `Split ${split[1].toUpperCase()}` : '',
           // Filed under the pickup day (P); a later arrival day (A) becomes the drop-off date
-          date: normalizeSheetDate(b.pickupDate, '') || normalizeSheetDate(b.killDate, ''),
-          dropoffDate: b.aRow ? normalizeSheetDate(b.aRow.date, '') : '',
+          date: normalizeSheetDate(b.pickupDate, '') || normalizeSheetDate(b.plantDate, ''),
+          dropoffDate: (b.aRow && normalizeSheetDate(b.aRow.date, '')) || normalizeSheetDate(b.plantDate, ''),
           pickupTime: normalizeTo24Hr(b.pickupTime, ''),
           dropoffTime: b.aRow ? normalizeTo24Hr(b.aRow.time, '') : '',
           pickupFarm: b.producer.join(' ').replace(/\s+/g, ' ').trim(),
@@ -4629,7 +4629,7 @@
         }
         const isPickupRow = /^P\s/i.test(ln);
         const isArrivalRow = /^A\s/i.test(ln);
-        const isNewHeaderWithMove = /(?:Kill\s*Date|Move\s*#)/i.test(ln) && blockHasArrival;
+        const isNewHeaderWithMove = /(?:Kill\s*Date|Drop-?off\s*Date|Move\s*#)/i.test(ln) && blockHasArrival;
 
         if ((isPickupRow && blockHasArrival) || isNewHeaderWithMove) {
           if (currentLines.length) loadBlocks.push(currentLines);
@@ -4789,11 +4789,11 @@
     Process EVERY SINGLE PAGE of the attached document from top to bottom and extract 100% of all individual hog/livestock loads without skipping, summarizing, omitting, or truncating any row or field.
     CRITICAL RULES:
     1. Completeness & Zero Truncation: Read every line, table cell, header, footer, and note on every page. Never stop early, never abbreviate text, and never omit any load—even if a load spans across a page break or appears in dense multi-column tables.
-    2. Move Number & dates: Every load has a Move Number (digits only). "date" is the PICKUP date (the P: row), not the kill date. "dropoffDate" is the arrival/drop-off date (the A: row) when it is written; return "" if it isn't. Convert dates to YYYY-MM-DD. If the year is not printed, use the year that puts the date closest to today (${today}).
-    3. Pickup (P) vs. Arrival/Delivery (A — Kill Plant): Each load has a P (Pickup farm) row and an A (Arrival/Delivery kill plant) row.
+    2. Move Number & dates: Every load has a Move Number (digits only). "date" is the PICKUP date (the P: row), not the plant date printed at the end of the P: row. "dropoffDate" is the arrival/drop-off date (the A: row) when it is written; return "" if it isn't. Convert dates to YYYY-MM-DD. If the year is not printed, use the year that puts the date closest to today (${today}).
+    3. Pickup (P) vs. Arrival/Delivery (A — Plant): Each load has a P (Pickup farm) row and an A (Arrival/Delivery plant) row.
        - pickupFarm & pickupAddress come ONLY from the P (Pickup) row and the farmer's street address line under P. NEVER put the farmer's street address into destination or destinationAddress!
-       - destination MUST be the Kill Plant / Processing Plant name from the A (Arrival) row.
-       - destinationAddress MUST ONLY be the Kill Plant's city/state or plant address from the A (Arrival) row. If the A row has no plant address, leave destinationAddress as "".
+       - destination MUST be the Processing Plant name from the A (Arrival) row.
+       - destinationAddress MUST ONLY be the Plant's city/state or plant address from the A (Arrival) row. If the A row has no plant address, leave destinationAddress as "".
        - If a value is not printed on the sheet, return "" (or 0 for miles). Never guess.
        - Copy the complete, untruncated dispatch text block for each load into rawClipping.
     4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").
@@ -4999,7 +4999,7 @@
           let cleanDest = String(raw.destination || '').trim();
           let cleanDestAddr = String(raw.destinationAddress || '').trim();
 
-          // Keep the farmer's address out of the A (kill plant) fields
+          // Keep the farmer's address out of the A (plant) fields
           if (cleanPickupAddr && cleanDestAddr && cleanPickupAddr.toLowerCase() === cleanDestAddr.toLowerCase()) cleanDestAddr = '';
           if (cleanPickupAddr && cleanDest.toLowerCase() === cleanPickupAddr.toLowerCase()) cleanDest = '';
           if (
