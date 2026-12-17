@@ -2383,7 +2383,16 @@
       return { error };
     }
 
-    export async function fetchTenantDataFromSupabase() {
+    // Several loads can start at once (sign-in, live updates). A load that a newer one
+    // replaces waits for that newer one and reports its result, so nobody sees half-loaded data.
+    const STALE_FETCH = Symbol('stale');
+    let latestTenantFetch = null;
+    export function fetchTenantDataFromSupabase() {
+      const p = fetchTenantDataOnce().then(r => (r === STALE_FETCH ? (latestTenantFetch && latestTenantFetch !== p ? latestTenantFetch : false) : r));
+      latestTenantFetch = p;
+      return p;
+    }
+    async function fetchTenantDataOnce() {
       const companyId = appState.companyId;
       if (!companyId) {
         updateSyncIndicator('Not signed in', 'bg-slate-400');
@@ -2445,7 +2454,7 @@
         if (loadRes.error) throw loadRes.error;
 
         // A newer fetch started, or the user switched company: drop this result
-        if (seq !== fetchSeq || companyId !== appState.companyId) return false;
+        if (seq !== fetchSeq || companyId !== appState.companyId) return STALE_FETCH;
 
         if (compRes.data) {
           appState.companyName = compRes.data.name || appState.companyName;
@@ -7777,7 +7786,7 @@
     async function connectTenant(user) {
       const membership = await resolveUserCompanyMembership(user);
       if (membership) {
-        await fetchTenantDataFromSupabase();
+        membership.dataLoaded = await fetchTenantDataFromSupabase();
         subscribeToTenantRealtime();
       }
       return membership;
@@ -7912,7 +7921,18 @@
         return false;
       }
 
-      const driver = findDriver(appState.myDriverRecordId);
+      let driver = findDriver(appState.myDriverRecordId);
+      let loaded = membership.dataLoaded !== false;
+      for (let tries = 0; !driver && tries < 2; tries++) {
+        loaded = await fetchTenantDataFromSupabase();
+        driver = findDriver(appState.myDriverRecordId);
+      }
+      if (!driver && !loaded) {
+        // Couldn't reach the server: stay signed in so the next try works
+        showToast("Couldn't load your loads. Check your signal and tap Sign In again.", 'error');
+        await updateSupabaseAuthUI();
+        return false;
+      }
       if (!driver) {
         showToast('Your driver profile is no longer on the roster. Contact your dispatcher.', 'error');
         await supabase.auth.signOut();
