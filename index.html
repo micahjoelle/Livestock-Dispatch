@@ -234,10 +234,17 @@
     /* Header hides when scrolling down, comes back when scrolling up */
     #app-header { transition: transform 0.25s ease; will-change: transform; }
     #app-header.header-hidden { transform: translateY(-110%); }
-    /* Phones: the Driver Pay pop-up's green header slides away when you scroll the list down, back when you scroll up */
-    @media (max-width: 639px) {
-      #payroll-print-sheet > :first-child { transition: margin-top 0.25s ease; }
-      #payroll-print-sheet.panel-head-hidden > :first-child { margin-top: calc(-1 * var(--panel-head-h, 0px)); }
+    /* Phones: the whole Driver Pay pop-up scrolls as one page. Its green header rides on top and
+       slides out of the way when you scroll down, back when you scroll up. Only the header moves
+       (nothing resizes), and there's always room to scroll, even with no completed loads. */
+    @media screen and (max-width: 639px) {
+      .panel-overlay > section#payroll-print-sheet { display: block; overflow-y: auto; overscroll-behavior: contain; }
+      #payroll-print-sheet > :first-child { position: sticky; top: 0; z-index: 5; transition: transform 0.25s ease; }
+      #payroll-print-sheet.panel-head-hidden > :first-child { transform: translateY(-105%); }
+      .panel-overlay > section#payroll-print-sheet > :last-child { overflow: visible; min-height: calc(100vh - 2rem); }
+      @supports (height: 100dvh) {
+        .panel-overlay > section#payroll-print-sheet > :last-child { min-height: calc(100dvh - 2rem); }
+      }
     }
   </style>
 </head>
@@ -7290,44 +7297,48 @@
       }, { passive: true });
     })();
 
-    // Phones: hide the Driver Pay pop-up's header while scrolling down its list, show it on scroll up
+    // Phones: the Driver Pay pop-up scrolls as one page; slide its header away on scroll down,
+    // bring it back on scroll up. Moving the header doesn't resize anything, so no jumping.
     (function () {
       let lastY = 0;
-      let quietUntil = 0;
-      function setHidden(sheet, hide) {
-        if (sheet.classList.contains('panel-head-hidden') === hide) return;
-        const head = sheet.firstElementChild;
-        if (hide && head) sheet.style.setProperty('--panel-head-h', head.offsetHeight + 'px');
-        sheet.classList.toggle('panel-head-hidden', hide);
-        quietUntil = Date.now() + 350; // the list grows/shrinks as the header moves; ignore that jump
-      }
       document.addEventListener(
         'scroll',
         e => {
-          const list = e.target;
-          if (!list || list.id !== 'completed-payroll-container') return;
-          const sheet = document.getElementById('payroll-print-sheet');
-          if (!sheet) return;
-          const y = list.scrollTop;
-          if (window.innerWidth >= 640 || y < 40) {
-            setHidden(sheet, false);
-          } else if (Date.now() >= quietUntil) {
-            if (y > lastY + 8) setHidden(sheet, true);
-            else if (y < lastY - 8) setHidden(sheet, false);
+          const sheet = e.target;
+          if (!sheet || sheet.id !== 'payroll-print-sheet') return;
+          const y = sheet.scrollTop;
+          const hidden = sheet.classList.contains('panel-head-hidden');
+          if (window.innerWidth >= 640 || y < 30) {
+            if (hidden) sheet.classList.remove('panel-head-hidden');
+            lastY = y;
+            return;
           }
-          if (Math.abs(y - lastY) > 8 || y < 40) lastY = y;
+          if (y > lastY + 8) {
+            if (!hidden) sheet.classList.add('panel-head-hidden');
+            lastY = y;
+          } else if (y < lastY - 8) {
+            if (hidden) sheet.classList.remove('panel-head-hidden');
+            lastY = y;
+          }
         },
         { capture: true, passive: true }
       );
-      // Always start with the header showing when the pop-up opens. Only touch the class when it is
-      // actually set: changing it again would re-trigger this watcher and freeze the page.
-      new MutationObserver(() => {
-        const sheet = document.getElementById('payroll-print-sheet');
-        if (sheet && sheet.classList.contains('hidden') && sheet.classList.contains('panel-head-hidden')) {
-          sheet.classList.remove('panel-head-hidden');
-          lastY = 0;
-        }
-      }).observe(document.getElementById('payroll-print-sheet') || document.body, { attributes: true, attributeFilter: ['class'] });
+      // Each time the pop-up opens: header showing, back at the top. Only change the class when
+      // it's actually set, so this watcher can't set itself off again.
+      const sheetEl = document.getElementById('payroll-print-sheet');
+      if (sheetEl) {
+        let wasClosed = sheetEl.classList.contains('hidden');
+        new MutationObserver(() => {
+          const closed = sheetEl.classList.contains('hidden');
+          if (closed && sheetEl.classList.contains('panel-head-hidden')) sheetEl.classList.remove('panel-head-hidden');
+          if (wasClosed && !closed) {
+            // Just opened: start at the top
+            lastY = 0;
+            sheetEl.scrollTop = 0;
+          }
+          wasClosed = closed;
+        }).observe(sheetEl, { attributes: true, attributeFilter: ['class'] });
+      }
     })();
 
     Object.assign(window, { closeMenuPanels, toggleDispatcherMenu, closeDispatcherMenu, jumpToPayroll, closePayroll, shareOverflowLoads });
