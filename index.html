@@ -673,9 +673,10 @@
             <button
               type="button"
               onclick="rebalanceExistingWeek()"
-              class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs sm:text-sm py-3 px-4 rounded-xl border border-slate-300 transition cursor-pointer"
+              title="Give this week's unassigned loads to your drivers (and even out drafts). Loads taken by outside drivers, live loads and loads you placed by hand are not moved."
+              class="bg-haul-navy hover:bg-haul-navyLight text-white font-extrabold text-xs sm:text-sm py-3 px-4 rounded-xl shadow-sm transition cursor-pointer"
             >
-              Re-Balance Week
+              &#9889; Auto Fill Drivers
             </button>
             <button
               type="button"
@@ -2102,6 +2103,7 @@
       const row = mapLoadToDbRowBase(load, companyId);
       // Only sent when known, so the app still saves if the outside_driver column isn't added yet
       if (load.outsideDriver !== undefined) row.outside_driver = String(load.outsideDriver || '').trim() || null;
+      if (load.outsideDriverPhone !== undefined) row.outside_driver_phone = String(load.outsideDriverPhone || '').trim() || null;
       if (load.dropoffDate !== undefined) row.dropoff_date = load.dropoffDate && load.dropoffDate > (load.date || '') ? load.dropoffDate : null;
       return row;
     }
@@ -2178,6 +2180,7 @@
         createdAt: row.created_at || null, // when the load was first put on the board
         // Outside (non-company) driver a load was given to. undefined = column not in the database yet
         outsideDriver: row.outside_driver === undefined ? undefined : row.outside_driver || null,
+        outsideDriverPhone: row.outside_driver_phone === undefined ? undefined : row.outside_driver_phone || null,
         dropoffDate: row.dropoff_date === undefined ? undefined : row.dropoff_date || null, // later drop-off day, if any
         standingNote: row.standing_note || '' // only filled in for the driver's own portal
       };
@@ -5027,7 +5030,13 @@
           if (btnText) btnText.textContent = `Checking Drive Times ${n} of ${total}...`;
         });
 
-        const res = autoBalanceIncomingBatch(toAdd);
+        // New loads come in Unassigned. Give some to outside drivers first if you like,
+        // then tap "Auto Fill Drivers" to hand the rest to your drivers.
+        toAdd.forEach(l => {
+          l.driverId = OVERFLOW;
+          l.driverPinned = false;
+          appState.loads.push(l);
+        });
         // Upload is for another week (e.g. next week's sheet on a Friday): show that week
         let weekNote = '';
         {
@@ -5064,8 +5073,8 @@
           showToast(check.message, 'error');
         } else if (saved) {
           showToast(
-            `Added ${toAdd.length} load${toAdd.length === 1 ? '' : 's'} as DRAFT (${res.assignedCount} assigned, ${res.overflowCount} unassigned)` +
-              `${skipped ? `. Skipped ${skipped} already on the board` : ''}. Review, then click "Push This Week's Drafts to Drivers".${weekNote}`,
+            `Added ${toAdd.length} load${toAdd.length === 1 ? '' : 's'} as UNASSIGNED drafts` +
+              `${skipped ? `. Skipped ${skipped} already on the board` : ''}. Share any with outside drivers first, then tap "Auto Fill Drivers".${weekNote}`,
             'success'
           );
         }
@@ -5713,7 +5722,7 @@
       const id = escapeHtml(load.id);
       if (load.outsideDriver) {
         return `<div class="bg-indigo-50 border-2 border-indigo-400 rounded-xl px-2.5 py-2 text-[11px] flex items-center justify-between gap-2">
-            <div><div class="font-black text-indigo-950">&#128666; Outside driver: ${escapeHtml(load.outsideDriver)}</div><div class="font-semibold text-indigo-800">On the pay sheet${load.paidAt ? ' (paid)' : ''}</div></div>
+            <div><div class="font-black text-indigo-950">&#128666; Outside driver: ${escapeHtml(load.outsideDriver)}${load.outsideDriverPhone ? ` &bull; <a href="tel:${escapeHtml(load.outsideDriverPhone)}" class="underline">${escapeHtml(load.outsideDriverPhone)}</a>` : ''}</div><div class="font-semibold text-indigo-800">On the pay sheet${load.paidAt ? ' (paid)' : ''}</div></div>
             ${load.paidAt ? '' : `<button type="button" data-id="${id}" onclick="setOutsideDriver(this.dataset.id, '')" class="shrink-0 bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-900 font-extrabold px-2 py-1 rounded-md cursor-pointer">Remove</button>`}
           </div>`;
       }
@@ -6273,6 +6282,10 @@
               <div class="bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200">
                 <div>
                   <span class="font-black text-indigo-950 text-base">&#128666; ${escapeHtml(name)}</span>
+                  ${(() => {
+                    const ph = loads.find(l => l.outsideDriverPhone)?.outsideDriverPhone;
+                    return ph ? `<a href="tel:${escapeHtml(ph)}" class="text-xs font-bold text-indigo-800 underline ml-1">${escapeHtml(ph)}</a>` : '';
+                  })()}
                   <span class="text-[10px] font-black uppercase bg-indigo-700 text-white px-2 py-0.5 rounded-full ml-1">Outside Driver</span>
                   <span class="text-xs font-bold text-slate-600 ml-2">(${countDistinctTrailerLoads(loads)} run${countDistinctTrailerLoads(loads) === 1 ? '' : 's'})</span>
                 </div>
@@ -7071,35 +7084,60 @@
     // Opens the phone's texting app (sms:) or the computer's email program (mailto:)
     const openShareLink = url => (window.__openShareLink ? window.__openShareLink(url) : (window.location.href = url));
 
+    // Share unassigned loads with outside drivers as a link. They open it, pick the
+    // loads they want (name + phone the first time), and each pick goes on the pay sheet
+    // under their name. Auto Fill never gives a picked load to your drivers.
     async function shareOverflowLoads(loadId = null) {
       const pool = appState.loads
-        .filter(l => !l.completed && !l.paidAt && (!l.driverId || l.driverId === OVERFLOW))
+        .filter(l => !l.completed && !l.paidAt && !l.outsideDriver && (!l.driverId || l.driverId === OVERFLOW))
         .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
-      const picked = loadId ? pool.filter(l => l.id === loadId) : pool;
+      let picked = loadId ? pool.filter(l => l.id === loadId) : pool;
       if (!picked.length) {
         showToast('There are no unassigned loads to share.', 'info');
         return;
       }
-      const company = appState.companyName ? ` from ${appState.companyName}` : '';
-      const header = picked.length === 1 ? `Load available${company}:` : `${picked.length} loads available${company}:`;
-      const body = [header, ...picked.map(loadShareText)].join('\n\n') + '\n\nReply if you can take it.';
+      // A split load goes out with its other half
+      const M = window.__modMath;
+      const ids = new Set(picked.map(l => l.id));
+      pool.forEach(o => {
+        if (!ids.has(o.id) && picked.some(l => M.isSplitPartner(o, l))) ids.add(o.id);
+      });
+      picked = pool.filter(l => ids.has(l.id));
 
-      // Copy too, in case the texting/email app doesn't open or cuts a long message short
+      const { supabase } = window.__modStore;
+      let token = '';
+      try {
+        const { data, error } = await supabase
+          .from('load_shares')
+          .insert({ company_id: appState.companyId, load_ids: [...ids] })
+          .select('token')
+          .single();
+        if (error) throw error;
+        token = data.token;
+      } catch (err) {
+        console.error('Share link failed:', err);
+        showToast(`Could not make the share link: ${err?.message || err}. Check your connection and try again.`, 'error');
+        return;
+      }
+      const link = `${location.origin}${location.pathname}?share=${encodeURIComponent(token)}`;
+      const company = appState.companyName ? ` from ${appState.companyName}` : '';
+      const n = countDistinctTrailerLoads(picked);
+      const body =
+        `${n === 1 ? 'A load is' : `${n} loads are`} available${company}. ` +
+        `Tap the link to see ${n === 1 ? 'it' : 'them'} and pick the ones you want:\n${link}`;
+
       try {
         await navigator.clipboard.writeText(body);
       } catch {
         /* clipboard not allowed: the app link below still carries the text */
       }
-
       if (isPhone()) {
         openShareLink(`sms:?&body=${encodeURIComponent(body)}`);
-        showToast('Opening your texting app with the load details (also copied).', 'success');
+        showToast('Opening your texting app with the load link (also copied).', 'success');
       } else {
-        const subject = picked.length === 1
-          ? `Load available: ${picked[0].moveNumber ? `Move #${picked[0].moveNumber}` : picked[0].pickupFarm || 'load'} ${formatDisplayDate(picked[0].date)}`
-          : `${picked.length} loads available`;
+        const subject = n === 1 ? 'Load available' : `${n} loads available`;
         openShareLink(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body.replace(/\n/g, '\r\n'))}`);
-        showToast('Opening your email with the load details (also copied, so you can paste it anywhere).', 'success');
+        showToast('Opening your email with the load link (also copied, so you can paste it anywhere).', 'success');
       }
     }
 
@@ -8811,6 +8849,7 @@
       const nowIso = new Date().toISOString();
       group.forEach(l => {
         l.outsideDriver = clean || null;
+        if (!clean) l.outsideDriverPhone = null;
         l.driverId = OVERFLOW;
         l.driverPinned = false;
         l.completed = Boolean(clean);
@@ -8865,7 +8904,7 @@
         l => !l.completed && !l.paidAt && inBoardWeek(l) && (isUnassigned(l) || (!l.published && !l.driverPinned))
       );
       if (toBalance.length === 0) {
-        showToast(`Nothing to re-balance in ${boardWeekLabel()}. Loads you assigned by hand and live loads keep their driver.`, 'info');
+        showToast(`Nothing to fill in ${boardWeekLabel()}. Loads you assigned by hand, live loads and loads taken by outside drivers keep their driver.`, 'info');
         return;
       }
       showToast('Checking drive times between loads...', 'info');
@@ -10344,7 +10383,196 @@
       showToast(`Something went wrong: ${friendlyError(e.reason, 'unknown error')}`, 'error');
     });
 
+    // ---------------------------------------------------------------------------
+    // Share link page for outside drivers (?share=...). No account needed: they see
+    // the shared loads (no pay), pick the ones they want, and can print their picks.
+    // Name and phone are asked on the first pick and remembered on their phone.
+    // ---------------------------------------------------------------------------
+    async function renderSharePage(token) {
+      const esc = v =>
+        String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      const t12 = t => {
+        const m = /^(\d{1,2}):(\d{2})/.exec(String(t || ''));
+        if (!m) return '';
+        let h = +m[1];
+        const ap = h >= 12 ? 'PM' : 'AM';
+        h = h % 12 || 12;
+        return `${h}:${m[2]} ${ap}`;
+      };
+      const day = iso => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+        if (!m) return '';
+        return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
+      };
+      const store = {
+        get(k, d) {
+          try {
+            return JSON.parse(localStorage.getItem(k)) ?? d;
+          } catch (_) {
+            return d;
+          }
+        },
+        set(k, v) {
+          try {
+            localStorage.setItem(k, JSON.stringify(v));
+          } catch (_) {}
+        }
+      };
+      const meKey = 'haul_share_me';
+      const mineKey = `haul_share_mine_${token}`;
+
+      const root = document.createElement('div');
+      root.id = 'share-page';
+      root.style.cssText = 'position:fixed;inset:0;z-index:200000;overflow-y:auto;background:#f1f5f9;';
+      document.body.appendChild(root);
+      document.getElementById('app-loading-overlay')?.remove();
+      const style = document.createElement('style');
+      style.textContent =
+        '@media print { body > *:not(#share-page) { display: none !important; } #share-page { position: static !important; overflow: visible !important; background: #fff !important; } #share-page .share-no-print, #share-page .share-not-mine { display: none !important; } }';
+      document.head.appendChild(style);
+
+      let data = null;
+      let busy = false;
+      let formFor = null; // load id waiting for name/phone
+
+      async function load() {
+        const { data: d, error } = await supabase.rpc('shared_loads', { p_token: token });
+        if (error) throw error;
+        data = d;
+      }
+
+      function render(msg = '', msgKind = 'info') {
+        if (!data) {
+          root.innerHTML = `<div class="max-w-xl mx-auto p-6"><div class="bg-white rounded-2xl p-6 shadow text-center"><p class="font-extrabold text-slate-900">This link isn't working.</p><p class="text-sm text-slate-600 mt-1">Ask the dispatcher to send it again.</p></div></div>`;
+          return;
+        }
+        const me = store.get(meKey, null);
+        const mine = new Set(store.get(mineKey, []));
+        const loads = data.loads || [];
+        const open = loads.filter(l => !l.taken);
+        const myLoads = loads.filter(l => mine.has(l.id));
+        const card = l => {
+          const isMine = mine.has(l.id);
+          const taken = l.taken && !isMine;
+          const drop = l.dropoff_date && l.dropoff_date !== l.load_date ? `${day(l.dropoff_date)} ` : '';
+          const map = a => (a ? `<a class="underline text-sky-800" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}">${esc(a)}</a>` : '');
+          return `<div class="${isMine ? '' : 'share-not-mine '}bg-white rounded-2xl border-2 ${isMine ? 'border-emerald-500' : taken ? 'border-slate-200 opacity-60' : 'border-slate-300'} p-4 space-y-2 break-inside-avoid">
+              <div class="flex items-center justify-between gap-2">
+                <div class="font-black text-slate-900">${esc(day(l.load_date))}${l.move_number ? ` &bull; Move #${esc(l.move_number)}` : ''}${l.split_tag ? ` (${esc(l.split_tag)})` : ''}</div>
+                ${isMine ? '<span class="bg-emerald-600 text-white text-[11px] font-black px-2 py-0.5 rounded-full">YOURS</span>' : taken ? '<span class="bg-slate-500 text-white text-[11px] font-black px-2 py-0.5 rounded-full">TAKEN</span>' : ''}
+              </div>
+              <div class="text-sm"><span class="font-black text-amber-700">Pickup ${esc(t12(l.pickup_time))}</span> &bull; <span class="font-extrabold">${esc(l.pickup_farm || 'TBD')}</span>${l.pickup_address ? `<div class="text-xs">${map(l.pickup_address)}</div>` : ''}${l.farmer_phone ? `<div class="text-xs">Farmer: <a class="underline" href="tel:${esc(l.farmer_phone)}">${esc(l.farmer_phone)}</a></div>` : ''}</div>
+              <div class="text-sm"><span class="font-black text-emerald-700">Drop-off ${esc(drop)}${esc(t12(l.dropoff_time))}</span> &bull; <span class="font-extrabold">${esc(l.destination || 'TBD')}</span>${l.destination_address ? `<div class="text-xs">${map(l.destination_address)}</div>` : ''}</div>
+              ${l.livestock ? `<div class="text-xs text-slate-700">Livestock: ${esc(l.livestock)}</div>` : ''}
+              ${/cull/i.test(l.livestock || '') ? '<div class="text-xs font-black text-red-700">CULLS ON THIS LOAD</div>' : ''}
+              ${Number(l.miles) ? `<div class="text-xs text-slate-500">About ${Math.round(Number(l.miles))} loaded miles</div>` : ''}
+              ${
+                !l.taken && !isMine
+                  ? formFor === l.id
+                    ? `<form data-id="${esc(l.id)}" class="share-form share-no-print space-y-2 bg-amber-50 border border-amber-300 rounded-xl p-3">
+                        <div class="text-xs font-extrabold text-amber-950">Your name and phone (asked only once):</div>
+                        <input name="name" required autocomplete="name" placeholder="Your name" class="w-full rounded-lg border border-slate-300 px-3 py-2 font-bold" />
+                        <input name="phone" required type="tel" autocomplete="tel" placeholder="Phone number" class="w-full rounded-lg border border-slate-300 px-3 py-2 font-bold" />
+                        <button class="w-full bg-emerald-600 text-white font-extrabold py-2.5 rounded-lg">Take This Load</button>
+                      </form>`
+                    : `<button data-id="${esc(l.id)}" class="share-take share-no-print w-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold py-3 rounded-xl">Take This Load</button>`
+                  : ''
+              }
+            </div>`;
+        };
+        root.innerHTML = `
+          <div class="max-w-xl mx-auto p-4 space-y-3">
+            <div class="bg-slate-900 text-white rounded-2xl p-4">
+              <div class="text-[11px] font-extrabold uppercase text-amber-300">Loads available</div>
+              <div class="font-black text-lg">${esc(data.company || 'Livestock hauling')}</div>
+              <div class="text-xs text-slate-300 mt-0.5">${open.length} open &bull; ${loads.length - open.length} taken${me ? ` &bull; You: ${esc(me.name)} (${esc(me.phone)}) <button class="share-change underline share-no-print">change</button>` : ''}</div>
+            </div>
+            ${msg ? `<div class="share-no-print rounded-xl px-3 py-2 text-sm font-extrabold ${msgKind === 'error' ? 'bg-red-100 text-red-900' : 'bg-emerald-100 text-emerald-900'}">${esc(msg)}</div>` : ''}
+            <div class="share-no-print flex gap-2">
+              <button class="share-refresh flex-1 bg-white border border-slate-300 font-extrabold py-2.5 rounded-xl">&#8635; Refresh</button>
+              ${myLoads.length ? `<button class="share-print flex-1 bg-slate-900 text-white font-extrabold py-2.5 rounded-xl">&#128424; Print My Loads (${myLoads.length})</button>` : ''}
+            </div>
+            <div class="hidden print:block font-black text-lg">My loads${me ? ` &mdash; ${esc(me.name)} ${esc(me.phone)}` : ''} &mdash; ${esc(data.company || '')}</div>
+            ${loads.length ? loads.map(card).join('') : '<div class="bg-white rounded-2xl p-6 text-center font-bold text-slate-600">No loads on this link.</div>'}
+          </div>`;
+      }
+
+      async function take(id, name, phone) {
+        if (busy) return;
+        busy = true;
+        try {
+          const { data: res, error } = await supabase.rpc('claim_shared_load', { p_token: token, p_load_id: id, p_name: name, p_phone: phone });
+          if (error) throw error;
+          if (res?.ok) {
+            store.set(meKey, { name, phone });
+            const mine = new Set(store.get(mineKey, []));
+            mine.add(id);
+            // a split load's other half comes along
+            const l = (data.loads || []).find(x => x.id === id);
+            (data.loads || []).forEach(x => {
+              if (l && l.split_tag && x.split_tag && x.move_number === l.move_number && x.load_date === l.load_date && !x.taken) mine.add(x.id);
+            });
+            store.set(mineKey, [...mine]);
+            formFor = null;
+            await load();
+            render('Got it! The load is yours. The dispatcher can see you took it.');
+          } else {
+            await load();
+            render(res?.reason || 'Could not take this load.', 'error');
+          }
+        } catch (err) {
+          render(`Something went wrong: ${err?.message || err}. Check your signal and try again.`, 'error');
+        } finally {
+          busy = false;
+        }
+      }
+
+      root.addEventListener('click', async e => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        if (btn.classList.contains('share-take')) {
+          const me = store.get(meKey, null);
+          if (me?.name && me?.phone) {
+            if (confirm(`Take this load as ${me.name}?`)) take(btn.dataset.id, me.name, me.phone);
+          } else {
+            formFor = btn.dataset.id;
+            render();
+          }
+        } else if (btn.classList.contains('share-refresh')) {
+          try {
+            await load();
+            render();
+          } catch (err) {
+            render(`Could not refresh: ${err?.message || err}`, 'error');
+          }
+        } else if (btn.classList.contains('share-print')) {
+          window.print();
+        } else if (btn.classList.contains('share-change')) {
+          store.set(meKey, null);
+          render('Enter your name and phone on the next load you take.');
+        }
+      });
+      root.addEventListener('submit', e => {
+        const f = e.target.closest('form.share-form');
+        if (!f) return;
+        e.preventDefault();
+        const name = f.elements.name.value.trim();
+        const phone = f.elements.phone.value.trim();
+        if (!name || !phone) return;
+        take(f.dataset.id, name, phone);
+      });
+
+      try {
+        await load();
+        render();
+      } catch (err) {
+        root.innerHTML = `<div class="max-w-xl mx-auto p-6"><div class="bg-white rounded-2xl p-6 shadow text-center font-bold">Could not load the loads: ${esc(err?.message || err)}. Check your signal and refresh.</div></div>`;
+      }
+    }
+
     // Boot
+    const shareTokenParam = new URLSearchParams(window.location.search).get('share');
+    if (shareTokenParam) renderSharePage(shareTokenParam.trim());
     readUrlParams();
     supabase.auth.onAuthStateChange(event => {
       if (event === 'PASSWORD_RECOVERY') openNewPasswordModal();
