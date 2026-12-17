@@ -4377,7 +4377,7 @@
         cur.raw.push(ln);
         const a = ln.match(SCHEDULE_A_RE);
         if (!cur.aRow && a) {
-          cur.aRow = { time: a[2] || '', text: (a[3] || '').trim() };
+          cur.aRow = { date: a[1] || '', time: a[2] || '', text: (a[3] || '').trim() };
         } else if (!cur.aRow) {
           cur.producer.push(ln); // producer name wrapped onto the next line
         } else {
@@ -4397,7 +4397,9 @@
         return {
           moveNumber: b.moveNumber,
           splitTag: split ? `Split ${split[1].toUpperCase()}` : '',
-          date: normalizeSheetDate(b.killDate, '') || normalizeSheetDate(b.pickupDate, ''),
+          // Filed under the pickup day (P); a later arrival day (A) becomes the drop-off date
+          date: normalizeSheetDate(b.pickupDate, '') || normalizeSheetDate(b.killDate, ''),
+          dropoffDate: b.aRow ? normalizeSheetDate(b.aRow.date, '') : '',
           pickupTime: normalizeTo24Hr(b.pickupTime, ''),
           dropoffTime: b.aRow ? normalizeTo24Hr(b.aRow.time, '') : '',
           pickupFarm: b.producer.join(' ').replace(/\s+/g, ' ').trim(),
@@ -4787,7 +4789,7 @@
     Process EVERY SINGLE PAGE of the attached document from top to bottom and extract 100% of all individual hog/livestock loads without skipping, summarizing, omitting, or truncating any row or field.
     CRITICAL RULES:
     1. Completeness & Zero Truncation: Read every line, table cell, header, footer, and note on every page. Never stop early, never abbreviate text, and never omit any load—even if a load spans across a page break or appears in dense multi-column tables.
-    2. Move Number & Kill Date: Every load has a Move Number (digits only) and a Kill Date / Load Date. Convert dates to YYYY-MM-DD. If the year is not printed, use the year that puts the date closest to today (${today}).
+    2. Move Number & dates: Every load has a Move Number (digits only). "date" is the PICKUP date (the P: row), not the kill date. "dropoffDate" is the arrival/drop-off date (the A: row) when it is written; return "" if it isn't. Convert dates to YYYY-MM-DD. If the year is not printed, use the year that puts the date closest to today (${today}).
     3. Pickup (P) vs. Arrival/Delivery (A — Kill Plant): Each load has a P (Pickup farm) row and an A (Arrival/Delivery kill plant) row.
        - pickupFarm & pickupAddress come ONLY from the P (Pickup) row and the farmer's street address line under P. NEVER put the farmer's street address into destination or destinationAddress!
        - destination MUST be the Kill Plant / Processing Plant name from the A (Arrival) row.
@@ -4811,6 +4813,7 @@
                 moveNumber: { type: 'STRING' },
                 splitTag: { type: 'STRING' },
                 date: { type: 'STRING' },
+                dropoffDate: { type: 'STRING' },
                 pickupTime: { type: 'STRING' },
                 dropoffTime: { type: 'STRING' },
                 pickupFarm: { type: 'STRING' },
@@ -5031,6 +5034,7 @@
             if (!dominantSheetDate) usedTodayFallback = true;
           }
 
+          const rawDropDate = normalizeSheetDate(raw.dropoffDate, '');
           return {
             id: newId('load'),
             companyId: appState.companyId,
@@ -5038,6 +5042,7 @@
             splitTag: normalizeSplitKey(raw.splitTag) ? String(raw.splitTag || '').trim() : '',
             driverId: OVERFLOW,
             date: resolvedDate,
+            dropoffDate: rawDropDate && rawDropDate > resolvedDate ? rawDropDate : null,
             pickupTime,
             dropoffTime,
             pickupFarm: farmName,
