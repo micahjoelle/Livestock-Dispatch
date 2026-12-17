@@ -4761,7 +4761,7 @@
        - Copy the complete, untruncated dispatch text block for each load into rawClipping.
     4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").
     5. Text messages & screenshots: The input may be a casual text message or a phone screenshot instead of a dispatch sheet (e.g. "Load at Jon Stauffer at 5, load 170 for leidys at 9"). Each "load at <farm> at <time>" is one load: pickupFarm is the farm, pickupTime is the time. Times are a.m. unless the message says pm/afternoon/evening. A bare number of animals ("170", "load 170") is the head count; put it in livestock (e.g. "170 Market Hogs"). "for <plant>" or "to <plant>" is the destination (e.g. "leidys" means "Leidy's LLC"). "at 9" after the destination is the dropoffTime. Words like "tomorrow" or a weekday mean that date relative to today (${today}).${aheadNote} Ignore phone UI text (names, timestamps of the messages, "Delivered", keyboard, battery, etc.).
-    6. Destination rule: Use ONLY the drop-off (plant) actually written for that load, on any sheet, screenshot, photo or text message. If no drop-off is written, return destination "" and destinationAddress "". Never guess Clemens or any other plant, even when the load has a Move Number.
+    6. Destination rule: On a "SCHEDULED HOGS TO BE PICKED UP BY" sheet, every load goes to Clemens Food Group: return destination "Clemens" (Hatfield, PA), or "Clemens Food Group - Coldwater, MI" if that load says Michigan/Coldwater. On anything else (other sheets, screenshots, photos, text messages), use ONLY the drop-off actually written for that load; if none is written, return destination "" and destinationAddress "". Never guess a plant.
     8. Times: pickupTime and dropoffTime must be times actually written for that load. If a time is not written, return "". Never fill in 9:00, 6:00 or any estimated time.
     7. Culls: If a load has culls (cull sows/hogs riding with the load), ALWAYS include them in the livestock field with the count, e.g. "160 Market Hogs + 8 Culls", and keep the cull line in rawClipping. Never drop culls.`;
 
@@ -4949,6 +4949,9 @@
         let noDestinationCount = 0;
         let noTimeCount = 0;
         const fromPdfSheet = pendingPdfPageImages.length > 0;
+        // Clemens "SCHEDULED HOGS TO BE PICKED UP BY" sheets never print the plant: every load
+        // goes to Clemens (Hatfield, PA, or Coldwater, MI when the load says Michigan)
+        const clemensSheet = /SCHEDULED\s+HOGS\s+TO\s+BE\s+PICKED\s+UP\s+BY/i.test(combinedText);
 
         const normalized = deduped.map(raw => {
           const milesNum = Number(raw.miles);
@@ -4979,7 +4982,8 @@
               cleanDestAddr = '';
             }
           }
-          // Only use a drop-off that is written on the load; if none, leave it blank (flagged red)
+          if (clemensSheet && !cleanDest && !cleanDestAddr) cleanDest = 'Clemens';
+          // Any other load: only use a drop-off that is written; if none, leave it blank (flagged red)
           const dropOff = resolveDropOff(cleanDest, cleanDestAddr, raw.rawClipping);
           if (!dropOff.destination) noDestinationCount += 1;
           const pickupTime = normalizeTo24Hr(raw.pickupTime, '');
