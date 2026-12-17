@@ -199,6 +199,10 @@
     #terms-body h4 { font-weight: 900; color: #0f172a; margin-top: 0.9rem; margin-bottom: 0.2rem; }
     #terms-body p { margin-bottom: 0.4rem; }
     /* Menu panels (PDF viewer, Unassigned loads, Driver Pay) open as pop-up windows */
+    /* Desktop: pop-up messages sit 1 inch higher so the "Powered by Netlify" badge doesn't cover them */
+    @media (min-width: 640px) {
+      #toast-container { bottom: calc(1rem + 1in); }
+    }
     .panel-overlay {
       position: fixed; inset: 0; z-index: 50; padding: 1rem;
       background: rgba(2, 6, 23, 0.75); backdrop-filter: blur(4px);
@@ -5161,19 +5165,22 @@
         return;
       }
       chipsEl.classList.remove('hidden');
-      chipsEl.innerHTML =
-        `<span class="text-[11px] font-extrabold uppercase text-slate-400">Other weeks with loads:</span>` +
-        weeks
-          .map(w => {
-            const list = byWeek[w];
-            const d = list.filter(l => !l.published).length;
-            const past = w < now;
-            const short = boardWeekLabel(w).replace('Week of ', '');
-            return `<button type="button" data-week="${escapeHtml(w)}" onclick="goToBoardWeek(this.dataset.week)" title="${past ? 'Earlier week with loads not completed yet' : 'Loads already put on for this week'}" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer ${
-              past ? 'bg-red-600/20 border-red-400 text-red-100 hover:bg-red-600/30' : 'bg-white/10 border-white/20 hover:bg-white/20'
-            }">${escapeHtml(short)} &bull; ${list.length} load${list.length === 1 ? '' : 's'}${d ? ` (${d} draft)` : ''}</button>`;
-          })
-          .join('');
+      const total = weeks.reduce((n, w) => n + byWeek[w].length, 0);
+      const anyPast = weeks.some(w => w < now);
+      chipsEl.innerHTML = `<select onchange="if (this.value) goToBoardWeek(this.value)" title="Jump to another week that has loads" class="rounded-lg ${
+        anyPast ? 'bg-red-600/30 border-red-400' : 'bg-white/15 border-white/25'
+      } text-white border px-2.5 py-1.5 text-xs font-extrabold cursor-pointer focus:outline-none">
+          <option value="" class="text-slate-900">Other weeks with loads (${weeks.length} week${weeks.length === 1 ? '' : 's'}, ${total} load${total === 1 ? '' : 's'})${anyPast ? ' \u26A0' : ''}</option>
+          ${weeks
+            .map(w => {
+              const list = byWeek[w];
+              const d = list.filter(l => !l.published).length;
+              const past = w < now;
+              const short = boardWeekLabel(w).replace('Week of ', '');
+              return `<option value="${escapeHtml(w)}" class="text-slate-900">${past ? '\u26A0 Not completed: ' : ''}${escapeHtml(short)} \u2022 ${list.length} load${list.length === 1 ? '' : 's'}${d ? ` (${d} draft)` : ''}</option>`;
+            })
+            .join('')}
+        </select>`;
     }
 
     function setBoardWeek(mondayIso) {
