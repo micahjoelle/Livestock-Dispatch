@@ -673,11 +673,32 @@
               onclick="requestClearWeekVerification()"
               class="bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs sm:text-sm py-3 px-4 rounded-xl border border-red-200 transition cursor-pointer"
             >
-              Clear Week
+              Clear This Week
             </button>
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- Week picker: the board, driver cards, Push, Re-Balance and Clear all work on this week only -->
+    <section id="board-week-bar" class="bg-slate-900 text-white rounded-2xl shadow-sm px-4 py-3 space-y-2.5 no-print">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">Working on</div>
+          <div id="board-week-label" class="font-extrabold text-base sm:text-lg">This Week</div>
+          <div id="board-week-counts" class="text-xs text-slate-300 font-semibold"></div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs font-extrabold">
+          <button type="button" onclick="shiftBoardWeek(-1)" class="bg-white/10 hover:bg-white/20 px-3 py-2 rounded-lg cursor-pointer">&larr; Prev Week</button>
+          <button type="button" id="board-week-today-btn" onclick="goToBoardWeek('THIS')" class="bg-white/10 hover:bg-white/20 px-3 py-2 rounded-lg cursor-pointer">This Week</button>
+          <button type="button" onclick="shiftBoardWeek(1)" class="bg-haul-amber hover:bg-haul-amberHover text-slate-950 px-3 py-2 rounded-lg cursor-pointer">Next Week &rarr;</button>
+          <form onsubmit="event.preventDefault(); dateSearchGo(this, 'goToBoardWeek')" class="inline-flex items-center gap-1" title="Type a date: 12/29, Jan 5, next week">
+            <input type="search" enterkeyhint="go" autocomplete="off" placeholder="&#128269; Go to date" class="w-28 rounded-lg bg-white/15 text-white placeholder-white/60 border border-white/25 px-2.5 py-2 text-xs font-bold focus:outline-none focus:bg-white/25" />
+            <button type="submit" class="rounded-lg bg-white/20 hover:bg-white/30 text-white px-2 py-2 text-xs font-extrabold cursor-pointer">Go</button>
+          </form>
+        </div>
+      </div>
+      <div id="board-week-chips" class="flex flex-wrap items-center gap-1.5"></div>
     </section>
 
     <!-- Draft Review Banner & Push to Drivers Bar -->
@@ -713,7 +734,7 @@
         onclick="publishAllDraftLoads()"
         class="bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm px-5 py-3 rounded-xl shadow-sm transition shrink-0 cursor-pointer"
       >
-        Push Draft Loads to Drivers
+        Push This Week's Drafts to Drivers
       </button>
     </section>
 
@@ -1864,7 +1885,8 @@
       payrollOpen: false, // driver pay section stays closed until opened from the menu
       pendingDeleteAction: null,
       searchQuery: '',
-      searchIncludePaid: false
+      searchIncludePaid: false,
+      boardWeek: null // Monday (YYYY-MM-DD) of the week the dispatch board is showing
     };
 
     let realtimeChannel = null;
@@ -1928,6 +1950,7 @@
       });
       uiState.selectedDriverFilterId = 'ALL';
       uiState.selectedDayFilter = 'ALL';
+      uiState.boardWeek = null;
       updateCompanyBadgeUI();
       updateSyncIndicator('Not signed in', 'bg-slate-400');
     }
@@ -2042,11 +2065,18 @@
         payValue: Number(row.pay_value) || 0,
         standingNote: row.standing_note || '',
         oneLoadPerDay: Boolean(row.one_load_per_day),
-        localOnly: Boolean(row.local_only)
+        localOnly: Boolean(row.local_only),
+        addedAt: row.created_at || null // when the driver was added (mid-week drivers aren't caught up)
       };
     }
 
     function mapLoadToDbRow(load, companyId) {
+      const row = mapLoadToDbRowBase(load, companyId);
+      // Only sent when known, so the app still saves if the outside_driver column isn't added yet
+      if (load.outsideDriver !== undefined) row.outside_driver = String(load.outsideDriver || '').trim() || null;
+      return row;
+    }
+    function mapLoadToDbRowBase(load, companyId) {
       return {
         id: load.id,
         company_id: companyId,
@@ -2116,6 +2146,9 @@
         driverNote: row.driver_note || '',
         farmDispatchNote: row.farm_dispatch_note || '',
         driverNoteFor: row.driver_note_for || null,
+        createdAt: row.created_at || null, // when the load was first put on the board
+        // Outside (non-company) driver a load was given to. undefined = column not in the database yet
+        outsideDriver: row.outside_driver === undefined ? undefined : row.outside_driver || null,
         standingNote: row.standing_note || '' // only filled in for the driver's own portal
       };
     }
@@ -2666,7 +2699,109 @@
       }
     }
 
+    // ---------------------------------------------------------------------------
+    // Week on the dispatch board (Monday to Sunday)
+    // ---------------------------------------------------------------------------
+    const pad2s = n => String(n).padStart(2, '0');
+    const isoOfDate = d => `${d.getFullYear()}-${pad2s(d.getMonth() + 1)}-${pad2s(d.getDate())}`;
+    function dateOfIso(iso) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+      return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+    }
+    export function mondayOf(iso) {
+      const d = dateOfIso(iso) || new Date();
+      d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      return isoOfDate(d);
+    }
+    export function addDaysToIso(iso, days) {
+      const d = dateOfIso(iso) || new Date();
+      d.setDate(d.getDate() + days);
+      return isoOfDate(d);
+    }
+    export function thisWeekMonday() {
+      return mondayOf(isoOfDate(new Date()));
+    }
+    export function boardWeekStart() {
+      if (!uiState.boardWeek) uiState.boardWeek = thisWeekMonday();
+      return uiState.boardWeek;
+    }
+    // A load with no date counts as this week's, so it never disappears
+    export function weekOfLoad(load) {
+      return load && dateOfIso(load.date) ? mondayOf(load.date) : thisWeekMonday();
+    }
+    export function inBoardWeek(load) {
+      return weekOfLoad(load) === boardWeekStart();
+    }
+    export function boardWeekLabel(mondayIso = boardWeekStart()) {
+      const a = dateOfIso(mondayIso);
+      const b = dateOfIso(addDaysToIso(mondayIso, 6));
+      const f = d => `${d.getMonth() + 1}/${d.getDate()}`;
+      const now = thisWeekMonday();
+      const tag =
+        mondayIso === now ? ' (This Week)'
+        : mondayIso === addDaysToIso(now, 7) ? ' (Next Week)'
+        : mondayIso === addDaysToIso(now, -7) ? ' (Last Week)'
+        : '';
+      return `Week of ${f(a)} - ${f(b)}${tag}`;
+    }
+
+    // "New loads": loads that came in after the week's schedule was first put on.
+    // The schedule is everything added before that Monday; if nothing was, it's the
+    // first upload of the week (loads added within an hour of each other). A dispatcher
+    // can also tap "Mix in" so the new ones join the week (remembered on this device).
+    const NEW_LOAD_GAP_MS = 60 * 60 * 1000;
+    const seenKey = week => `haul_new_seen_${appState.companyId || 'x'}_${week}`;
+    function loadAddedMs(load) {
+      const t = load && load.createdAt ? Date.parse(load.createdAt) : NaN;
+      return isNaN(t) ? Date.now() : t; // just added, not saved back yet
+    }
+    export function newLoadCutoffMs(week = boardWeekStart()) {
+      const weekLoads = appState.loads.filter(l => weekOfLoad(l) === week);
+      if (!weekLoads.length) return null;
+      const mondayMs = (dateOfIso(week) || new Date()).getTime();
+      const times = weekLoads.map(loadAddedMs).sort((a, b) => a - b);
+      let cutoff;
+      if (times[0] < mondayMs) {
+        cutoff = mondayMs;
+      } else {
+        cutoff = times[0];
+        for (const t of times) {
+          if (t - cutoff > NEW_LOAD_GAP_MS) break;
+          cutoff = t;
+        }
+      }
+      let seen = NaN;
+      try {
+        seen = Number(localStorage.getItem(seenKey(week)));
+      } catch (_) {}
+      return seen > cutoff ? seen : cutoff;
+    }
+    export function isNewLoad(load, cutoff) {
+      return cutoff !== null && cutoff !== undefined && loadAddedMs(load) > cutoff;
+    }
+    export function loadAddedLabel(load) {
+      const d = new Date(loadAddedMs(load));
+      return d.toLocaleString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    }
+    export function markWeekLoadsSeen(week = boardWeekStart()) {
+      const latest = Math.max(Date.now(), ...appState.loads.filter(l => weekOfLoad(l) === week).map(loadAddedMs));
+      try {
+        localStorage.setItem(seenKey(week), String(latest));
+      } catch (_) {}
+    }
+
     window.__modStore = {
+      mondayOf,
+      addDaysToIso,
+      thisWeekMonday,
+      boardWeekStart,
+      weekOfLoad,
+      inBoardWeek,
+      boardWeekLabel,
+      newLoadCutoffMs,
+      isNewLoad,
+      loadAddedLabel,
+      markWeekLoadsSeen,
       saveFarmDispatchNote,
       deleteFarmDispatchNote,
       getFarmDispatchNote,
@@ -2817,16 +2952,86 @@
 
     // Lower is a better fit. Balances: number of runs first, then weekly pay, then
     // who gets the good loads (this week and the last two).
+    // A driver added partway through a week is counted as if they'd been on all week,
+    // so the balancer doesn't pile loads on them to "catch up". They're given the
+    // other drivers' average runs and pay for the load days before they were added.
+    function midWeekHeadStart(driverId, mon) {
+      const drv = appState.drivers.find(d => d.id === driverId);
+      if (!drv) return { runs: 0, pay: 0 };
+      const addedMs = drv.addedAt ? Date.parse(drv.addedAt) : Date.now(); // just added, not saved back yet
+      const [y, m, d] = mon.split('-').map(Number);
+      const monMs = new Date(y, m - 1, d).getTime();
+      const sunEndMs = new Date(y, m - 1, d + 7).getTime();
+      if (!(addedMs > monMs && addedMs < sunEndMs)) return { runs: 0, pay: 0 };
+      const added = new Date(addedMs);
+      const addedIso = `${added.getFullYear()}-${pad2b(added.getMonth() + 1)}-${pad2b(added.getDate())}`;
+
+      // Load days in the week, and how many of them were before this driver started
+      const weekDays = [...new Set(appState.loads.filter(l => weekStartOf(l.date) === mon).map(l => l.date))];
+      if (!weekDays.length) return { runs: 0, pay: 0 };
+      const missed = weekDays.filter(day => day < addedIso).length / weekDays.length;
+      if (!missed) return { runs: 0, pay: 0 };
+
+      const peers = appState.drivers.filter(o => {
+        if (o.id === driverId || o.oneLoadPerDay) return false;
+        const t = o.addedAt ? Date.parse(o.addedAt) : Date.now();
+        return t <= monMs; // only drivers who were on the whole week
+      });
+      if (!peers.length) return { runs: 0, pay: 0 };
+      const sums = peers.map(o => driverWeekSummary(o.id, mon));
+      const avgRuns = sums.reduce((a, x) => a + x.trailerLoads, 0) / peers.length;
+      const avgPay = sums.reduce((a, x) => a + x.pay, 0) / peers.length;
+      return { runs: avgRuns * missed, pay: avgPay * missed };
+    }
+
     function fairnessCost(driverId, trailer, baseline) {
       const mon = weekStartOf(trailer.date);
-      const wk = driverWeekSummary(driverId, mon, baseline);
+      const wk = { ...driverWeekSummary(driverId, mon, baseline) };
+      const head = midWeekHeadStart(driverId, mon);
+      wk.trailerLoads += head.runs;
+      wk.pay += head.pay;
       // One-load-a-day drivers aren't part of the even spreading: no steering good
       // loads their way to make up for the lower pay of running fewer loads
       if (appState.drivers.find(d => d.id === driverId)?.oneLoadPerDay) return wk.trailerLoads;
       const carry = driverCarryover(driverId, mon);
       const q = qualityOf(trailer, baseline.medianPpm);
       const payUnits = baseline.avgPay > 0 ? wk.pay / baseline.avgPay : wk.trailerLoads;
-      return wk.trailerLoads + 0.5 * payUnits + 1.5 * (q - 1) * (wk.quality + 0.5 * carry);
+      const cost = wk.trailerLoads + 0.5 * payUnits + 1.5 * (q - 1) * (wk.quality + 0.5 * carry);
+      return cost - dayOffMakeUpBonus(driverId, trailer, mon, wk);
+    }
+
+    // A driver who asked for a day off this week gets a double or two on other days
+    // to make up the runs, as long as the times work (checked before this) and they
+    // haven't already caught up with the other drivers.
+    const MAKE_UP_DOUBLES = 2;
+    function dayOffMakeUpBonus(driverId, trailer, mon, wk) {
+      const drv = appState.drivers.find(d => d.id === driverId);
+      if (!drv || drv.oneLoadPerDay) return 0;
+      const regularOff = Array.isArray(drv.daysOff) ? drv.daysOff : [];
+      const offDays = new Set(
+        (appState.timeOff || [])
+          .filter(t => t.driverId === driverId && t.kind === 'off' && weekStartOf(t.day) === mon && !regularOff.includes(getDayNameFromIso(t.day)))
+          .map(t => t.day)
+      );
+      if (!offDays.size) return 0;
+
+      const mine = trailersOf(appState.loads.filter(l => l.driverId === driverId && !l.paidAt && weekStartOf(l.date) === mon));
+      const perDay = {};
+      mine.forEach(t => {
+        perDay[t.date] = (perDay[t.date] || 0) + 1;
+      });
+      // Only when this load would be their second run that day
+      if ((perDay[trailer.date] || 0) !== 1) return 0;
+      const doublesSoFar = Object.values(perDay).filter(n => n >= 2).length;
+      if (doublesSoFar >= MAKE_UP_DOUBLES) return 0;
+
+      // Stop once they're level with the other full-week drivers
+      const others = appState.drivers.filter(d => d.id !== driverId && !d.oneLoadPerDay);
+      if (others.length) {
+        const avg = others.reduce((sum, d) => sum + driverWeekSummary(d.id, mon).trailerLoads, 0) / others.length;
+        if (wk.trailerLoads >= avg) return 0;
+      }
+      return 2; // about a run and a half of head start: enough to win the double over an even driver
     }
 
     const fmtMinutes = m => {
@@ -3065,6 +3270,7 @@
           return qb - qa;
         });
 
+      const movable = []; // this batch's loads the clean-up passes may rearrange
       order.forEach(({ g: group, t: trailer }) => {
         const primary = group[0];
 
@@ -3097,12 +3303,98 @@
         group.forEach(item => {
           item.driverId = chosenDriverId;
           appState.loads.push(item);
-          if (chosenDriverId === OVERFLOW) overflowCount += 1;
-          else assignedCount += 1;
         });
+        movable.push(group);
       });
 
+      fillDriversBeforeOverflow(movable);
+
+      movable.forEach(group =>
+        group.forEach(item => {
+          if (!item.driverId || item.driverId === OVERFLOW) overflowCount += 1;
+          else assignedCount += 1;
+        })
+      );
       return { assignedCount, overflowCount };
+    }
+
+    // After the first pass, two clean-up passes so Overflow only gets what the
+    // company drivers truly can't run, and only the least valuable loads:
+    //  1. Fit more loads: an Overflow load can bump one of this batch's loads off a
+    //     driver if that load fits another driver (nothing new goes to Overflow).
+    //  2. Drivers get the better loads: if a driver could run a better-paying Overflow
+    //     load in place of a lower-paying load from this batch, they swap.
+    // Live loads drivers already have and loads assigned by hand are never moved.
+    function fillDriversBeforeOverflow(groups) {
+      if (!groups.length || !appState.drivers.length) return;
+      const isOver = g => !g[0].driverId || g[0].driverId === OVERFLOW;
+      const setDriver = (g, id) => g.forEach(l => (l.driverId = id));
+      const payOf = g => (trailersOf(g)[0] || { pay: 0 }).pay;
+      const canTake = (drv, g) => {
+        const ids = new Set(g.map(l => l.id));
+        const others = appState.loads.filter(l => l.driverId === drv.id && !l.paidAt && !ids.has(l.id));
+        return checkDriverEligibilityForLoad(drv, g[0], others).ok;
+      };
+      // Cheapest fair home for a load among drivers who have time (null if none)
+      const bestHome = (g, skipId = null) => {
+        const t = trailersOf(g)[0] || { pay: 0, miles: 0, date: g[0].date };
+        const base = weekBaseline(weekStartOf(g[0].date));
+        let best = null;
+        appState.drivers.forEach(drv => {
+          if (drv.id === skipId || !canTake(drv, g)) return;
+          const cost = fairnessCost(drv.id, { ...t, date: g[0].date }, base);
+          if (!best || cost < best.cost) best = { drv, cost };
+        });
+        return best ? best.drv : null;
+      };
+      const overflowBestFirst = () => groups.filter(isOver).sort((a, b) => payOf(b) - payOf(a));
+
+      // Pass 1: fit as many loads as possible on company drivers
+      for (const o of overflowBestFirst()) {
+        const direct = bestHome(o);
+        if (direct) {
+          setDriver(o, direct.id);
+          continue;
+        }
+        let placed = false;
+        for (const drv of appState.drivers) {
+          for (const l of groups.filter(g => g[0].driverId === drv.id)) {
+            setDriver(l, OVERFLOW);
+            if (canTake(drv, o)) {
+              setDriver(o, drv.id);
+              const other = bestHome(l, drv.id);
+              if (other) {
+                setDriver(l, other.id);
+                placed = true;
+                break;
+              }
+              setDriver(o, OVERFLOW);
+            }
+            setDriver(l, drv.id);
+          }
+          if (placed) break;
+        }
+      }
+
+      // Pass 2: the better-paying loads stay with company drivers
+      for (const o of overflowBestFirst()) {
+        let swapped = false;
+        for (const drv of appState.drivers) {
+          const worseFirst = groups.filter(g => g[0].driverId === drv.id && payOf(g) < payOf(o)).sort((a, b) => payOf(a) - payOf(b));
+          for (const l of worseFirst) {
+            setDriver(l, OVERFLOW);
+            if (canTake(drv, o)) {
+              setDriver(o, drv.id);
+              const other = bestHome(l); // the bumped load still gets a driver if anyone has time
+              if (other) setDriver(l, other.id);
+              swapped = true;
+              break;
+            }
+            setDriver(l, drv.id);
+          }
+          if (swapped) break;
+        }
+      }
     }
 
     window.__modBalancer = {
@@ -4339,6 +4631,13 @@
 
       const apiKey = 'locked'; // the AI key is locked in Supabase and used through the proxy
       const today = todayLocalIso();
+      // Working ahead on a later week: a weekday with no date means that day in that week
+      const S0 = window.__modStore;
+      const workWeek = S0?.boardWeekStart ? S0.boardWeekStart() : '';
+      const aheadNote =
+        workWeek && workWeek > S0.thisWeekMonday()
+          ? ` The dispatcher is planning the week of ${workWeek} (Monday) through ${S0.addDaysToIso(workWeek, 6)}, so a weekday name with no date (e.g. "Monday", "Tues") means that day in that week. "Tomorrow" and "today" still mean real dates relative to today.`
+          : '';
 
       const systemPrompt = `You are an exhaustive, zero-omission livestock hauling dispatch parser.
     Process EVERY SINGLE PAGE of the attached document from top to bottom and extract 100% of all individual hog/livestock loads without skipping, summarizing, omitting, or truncating any row or field.
@@ -4352,7 +4651,7 @@
        - If a value is not printed on the sheet, return "" (or 0 for miles). Never guess.
        - Copy the complete, untruncated dispatch text block for each load into rawClipping.
     4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").
-    5. Text messages & screenshots: The input may be a casual text message or a phone screenshot instead of a dispatch sheet (e.g. "Load at Jon Stauffer at 5, load 170 for leidys at 9"). Each "load at <farm> at <time>" is one load: pickupFarm is the farm, pickupTime is the time. Times are a.m. unless the message says pm/afternoon/evening. A bare number of animals ("170", "load 170") is the head count; put it in livestock (e.g. "170 Market Hogs"). "for <plant>" or "to <plant>" is the destination (e.g. "leidys" means "Leidy's LLC"). "at 9" after the destination is the dropoffTime. Words like "tomorrow" or a weekday mean that date relative to today (${today}). Ignore phone UI text (names, timestamps of the messages, "Delivered", keyboard, battery, etc.).
+    5. Text messages & screenshots: The input may be a casual text message or a phone screenshot instead of a dispatch sheet (e.g. "Load at Jon Stauffer at 5, load 170 for leidys at 9"). Each "load at <farm> at <time>" is one load: pickupFarm is the farm, pickupTime is the time. Times are a.m. unless the message says pm/afternoon/evening. A bare number of animals ("170", "load 170") is the head count; put it in livestock (e.g. "170 Market Hogs"). "for <plant>" or "to <plant>" is the destination (e.g. "leidys" means "Leidy's LLC"). "at 9" after the destination is the dropoffTime. Words like "tomorrow" or a weekday mean that date relative to today (${today}).${aheadNote} Ignore phone UI text (names, timestamps of the messages, "Delivered", keyboard, battery, etc.).
     6. Destination rule: On a printed dispatch sheet (PDF), a load with a Move Number (a long number) goes to Clemens Food Group in Hatfield, PA (unless it explicitly says Michigan/Coldwater). For a screenshot, photo or text message, use ONLY the destination actually written; if no drop-off is written, return destination "" and destinationAddress "". Never guess Clemens or any other plant.
     8. Times: pickupTime and dropoffTime must be times actually written for that load. If a time is not written, return "". Never fill in 9:00, 6:00 or any estimated time.
     7. Culls: If a load has culls (cull sows/hogs riding with the load), ALWAYS include them in the livestock field with the count, e.g. "160 Market Hogs + 8 Culls", and keep the cull line in rawClipping. Never drop culls.`;
@@ -4663,6 +4962,27 @@
         });
 
         const res = autoBalanceIncomingBatch(toAdd);
+        // Upload is for another week (e.g. next week's sheet on a Friday): show that week
+        let weekNote = '';
+        {
+          const S = window.__modStore;
+          if (S?.inBoardWeek && !toAdd.some(l => S.inBoardWeek(l))) {
+            const counts = {};
+            toAdd.forEach(l => {
+              const w = S.weekOfLoad(l);
+              counts[w] = (counts[w] || 0) + 1;
+            });
+            const target = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b))[0];
+            if (target) {
+              S.uiState.boardWeek = target;
+              S.uiState.selectedDayFilter = 'ALL';
+              S.uiState.weekStartIso = target;
+              weekNote = ` Now showing ${S.boardWeekLabel(target)}.`;
+            }
+          }
+          const weeksTouched = new Set(toAdd.map(l => S.weekOfLoad(l)));
+          if (weeksTouched.size > 1) weekNote += ` These loads are spread over ${weeksTouched.size} weeks.`;
+        }
         document.getElementById('dispatch-email-text').value = '';
         clearEmailUploadInputs();
         if (typeof onExtractionComplete === 'function') onExtractionComplete();
@@ -4679,7 +4999,7 @@
         } else if (saved) {
           showToast(
             `Added ${toAdd.length} load${toAdd.length === 1 ? '' : 's'} as DRAFT (${res.assignedCount} assigned, ${res.overflowCount} unassigned)` +
-              `${skipped ? `. Skipped ${skipped} already on the board` : ''}. Review, then click "Push Draft Loads to Drivers".`,
+              `${skipped ? `. Skipped ${skipped} already on the board` : ''}. Review, then click "Push This Week's Drafts to Drivers".${weekNote}`,
             'success'
           );
         }
@@ -4772,11 +5092,111 @@
       todayLocalIso
     } = window.__modMath;
     const { appState, uiState, OVERFLOW } = window.__modStore;
+    const {
+      boardWeekStart,
+      thisWeekMonday,
+      mondayOf: weekMondayOf,
+      addDaysToIso: addDaysWeek,
+      weekOfLoad,
+      inBoardWeek,
+      boardWeekLabel,
+      newLoadCutoffMs,
+      isNewLoad,
+      loadAddedLabel,
+      markWeekLoadsSeen
+    } = window.__modStore;
 
     // Loads already marked paid are history: they leave the board and payroll.
     const activeLoads = () => appState.loads.filter(l => !l.paidAt);
+    // Open loads in the week the board is showing
+    const weekLoads = () => activeLoads().filter(inBoardWeek);
+
+    // ---------------------------------------------------------------------------
+    // Week picker
+    // ---------------------------------------------------------------------------
+    function renderBoardWeekBar() {
+      const labelEl = document.getElementById('board-week-label');
+      if (!labelEl) return;
+      const week = boardWeekStart();
+      labelEl.textContent = boardWeekLabel(week);
+      const mine = weekLoads();
+      const drafts = mine.filter(l => !l.published).length;
+      const live = mine.filter(l => l.published && !l.completed).length;
+      const done = mine.filter(l => l.completed).length;
+      const cutoff = newLoadCutoffMs(week);
+      const fresh = mine.filter(l => isNewLoad(l, cutoff)).length;
+      const countsEl = document.getElementById('board-week-counts');
+      if (countsEl) {
+        countsEl.textContent = mine.length
+          ? `${mine.length} load${mine.length === 1 ? '' : 's'}: ${drafts} draft, ${live} live, ${done} completed${fresh ? ` \u2022 ${fresh} new` : ''}`
+          : 'No loads in this week yet. Upload a sheet or add a load with a date in this week.';
+      }
+      const todayBtn = document.getElementById('board-week-today-btn');
+      if (todayBtn) todayBtn.classList.toggle('ring-2', week !== thisWeekMonday());
+      if (todayBtn) todayBtn.classList.toggle('ring-amber-300', week !== thisWeekMonday());
+
+      // One chip per other week that has open loads, so loads put on early are easy to find
+      const chipsEl = document.getElementById('board-week-chips');
+      if (!chipsEl) return;
+      const byWeek = {};
+      activeLoads().forEach(l => {
+        if (l.completed) return;
+        const w = weekOfLoad(l);
+        if (w === week) return;
+        (byWeek[w] = byWeek[w] || []).push(l);
+      });
+      const now = thisWeekMonday();
+      const weeks = Object.keys(byWeek).sort();
+      if (!weeks.length) {
+        chipsEl.innerHTML = '';
+        chipsEl.classList.add('hidden');
+        return;
+      }
+      chipsEl.classList.remove('hidden');
+      chipsEl.innerHTML =
+        `<span class="text-[11px] font-extrabold uppercase text-slate-400">Other weeks with loads:</span>` +
+        weeks
+          .map(w => {
+            const list = byWeek[w];
+            const d = list.filter(l => !l.published).length;
+            const past = w < now;
+            const short = boardWeekLabel(w).replace('Week of ', '');
+            return `<button type="button" data-week="${escapeHtml(w)}" onclick="goToBoardWeek(this.dataset.week)" title="${past ? 'Earlier week with loads not completed yet' : 'Loads already put on for this week'}" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer ${
+              past ? 'bg-red-600/20 border-red-400 text-red-100 hover:bg-red-600/30' : 'bg-white/10 border-white/20 hover:bg-white/20'
+            }">${escapeHtml(short)} &bull; ${list.length} load${list.length === 1 ? '' : 's'}${d ? ` (${d} draft)` : ''}</button>`;
+          })
+          .join('');
+    }
+
+    function setBoardWeek(mondayIso) {
+      uiState.boardWeek = mondayIso;
+      uiState.selectedDayFilter = 'ALL';
+      uiState.weekStartIso = mondayIso; // the driver's week view follows along
+      renderDispatcherDashboard();
+    }
+    function shiftBoardWeek(weeks) {
+      setBoardWeek(addDaysWeek(boardWeekStart(), 7 * weeks));
+    }
+    // Accepts 'THIS', a Monday, or any date in the week
+    function goToBoardWeek(iso) {
+      setBoardWeek(iso === 'THIS' || !iso ? thisWeekMonday() : weekMondayOf(iso));
+      document.getElementById('board-week-bar')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    function mixInNewLoads() {
+      markWeekLoadsSeen(boardWeekStart());
+      renderDispatcherDashboard();
+      showToastD('New loads mixed in with the rest of the week.', 'info');
+    }
+    const showToastD = (msg, kind) => window.__modMath?.showToast?.(msg, kind);
+    // Dispatcher overrides the "can't take it" check and gives the load to that driver anyway
+    function forceLoadToDriver(loadId, driverId, name, reason) {
+      const ok = window.confirm(`${name} doesn't fit this load:\n\n${reason}\n\nGive it to ${name} anyway?`);
+      if (ok) window.reassignLoad(loadId, driverId);
+    }
+    Object.assign(window, { shiftBoardWeek, goToBoardWeek, mixInNewLoads, forceLoadToDriver });
 
     export function renderDispatcherDashboard() {
+      renderBoardWeekBar();
       renderBatchReviewBanner();
       renderDraftPublishBanner();
       renderDriverEquityCards();
@@ -4823,11 +5243,11 @@
       const heading = document.getElementById('draft-count-heading');
       if (!banner || !heading) return;
 
-      const draftCount = activeLoads().filter(l => !l.published && !l.needsReview).length;
+      const draftCount = weekLoads().filter(l => !l.published && !l.needsReview).length;
       if (draftCount > 0) {
         banner.classList.remove('hidden');
         banner.classList.add('flex');
-        heading.textContent = `${draftCount} Draft Load${draftCount === 1 ? '' : 's'} Hidden from Drivers`;
+        heading.textContent = `${draftCount} Draft Load${draftCount === 1 ? '' : 's'} Hidden from Drivers \u2022 ${boardWeekLabel()}`;
       } else {
         banner.classList.add('hidden');
         banner.classList.remove('flex');
@@ -4844,7 +5264,7 @@
         return;
       }
 
-      const loads = activeLoads();
+      const loads = weekLoads();
       appState.drivers.forEach(drv => {
         const drvLoads = loads.filter(l => l.driverId === drv.id);
         const trailerLoadCount = countDistinctTrailerLoads(drvLoads);
@@ -4893,7 +5313,7 @@
       const toggleBtn = document.getElementById('overflow-toggle-btn');
       if (!section || !grid) return;
 
-      const overflowLoads = activeLoads().filter(l => !l.driverId || l.driverId === OVERFLOW);
+      const overflowLoads = weekLoads().filter(l => (!l.driverId || l.driverId === OVERFLOW) && !l.outsideDriver && !l.completed);
       const fillSel = document.getElementById('overflow-fill-driver');
       if (fillSel) {
         const keep = fillSel.value;
@@ -4944,7 +5364,7 @@
     function renderDayTabs() {
       const container = document.getElementById('day-filter-tabs');
       if (!container) return;
-      const dates = Array.from(new Set(activeLoads().map(l => l.date).filter(Boolean))).sort();
+      const dates = Array.from(new Set(weekLoads().map(l => l.date).filter(Boolean))).sort();
       if (uiState.selectedDayFilter !== 'ALL' && !dates.includes(uiState.selectedDayFilter)) {
         uiState.selectedDayFilter = 'ALL';
       }
@@ -4982,7 +5402,7 @@
           return searchTerms.every(t => hay.includes(t));
         });
       } else {
-        filtered = activeLoads();
+        filtered = weekLoads();
         if (uiState.selectedDriverFilterId !== 'ALL') {
           filtered = filtered.filter(l => l.driverId === uiState.selectedDriverFilterId);
         }
@@ -4997,7 +5417,7 @@
       if (clearBtn) clearBtn.classList.toggle('hidden', !isSearching);
       emptyEl.textContent = isSearching
         ? `No loads match "${uiState.searchQuery.trim()}".${uiState.searchIncludePaid ? '' : ' Tick "Also search paid / history loads" to look further back.'}`
-        : 'No loads match the selected filter. Upload a dispatch sheet or click "+ Manual Load" above.';
+        : `No loads for ${boardWeekLabel()}${uiState.selectedDriverFilterId !== 'ALL' || uiState.selectedDayFilter !== 'ALL' ? ' match the selected filter' : ' yet'}. Upload a dispatch sheet or click "+ Manual Load" above.`;
 
       if (subEl && isSearching) {
         subEl.textContent = `Search: "${uiState.searchQuery.trim()}" • all drivers & days${uiState.searchIncludePaid ? ' incl. paid' : ''} (${filtered.length} match${filtered.length === 1 ? '' : 'es'})`;
@@ -5007,7 +5427,7 @@
             ? 'All Drivers'
             : appState.drivers.find(d => d.id === uiState.selectedDriverFilterId)?.name || 'Driver';
         const dayName = uiState.selectedDayFilter === 'ALL' ? 'All Days' : formatDisplayDate(uiState.selectedDayFilter);
-        subEl.textContent = `${drvName} • ${dayName} (${filtered.length} clipping${filtered.length === 1 ? '' : 's'})`;
+        subEl.textContent = `${boardWeekLabel()} • ${drvName} • ${dayName} (${filtered.length} load${filtered.length === 1 ? '' : 's'})`;
       }
 
       grid.innerHTML = '';
@@ -5016,7 +5436,48 @@
         return;
       }
       emptyEl.classList.add('hidden');
-      filtered.forEach(load => grid.appendChild(buildLoadCardElement(load)));
+
+      // Loads that came in after the week's schedule was put on get their own group
+      const cutoff = isSearching ? null : newLoadCutoffMs(boardWeekStart());
+      const fresh = cutoff === null ? [] : filtered.filter(l => isNewLoad(l, cutoff));
+      if (!fresh.length) {
+        filtered.forEach(load => grid.appendChild(buildLoadCardElement(load)));
+        return;
+      }
+      const freshIds = new Set(fresh.map(l => l.id));
+      const original = filtered.filter(l => !freshIds.has(l.id));
+      const header = html => {
+        const el = document.createElement('div');
+        el.className = 'col-span-full';
+        el.innerHTML = html;
+        grid.appendChild(el);
+      };
+      header(`<div class="flex flex-wrap items-center justify-between gap-2 bg-sky-50 border-2 border-sky-500 rounded-2xl px-4 py-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="bg-sky-600 text-white text-[11px] font-black px-2.5 py-0.5 rounded-full uppercase">&#127381; New Loads</span>
+              <span class="font-extrabold text-sky-950 text-sm">${fresh.length} load${fresh.length === 1 ? '' : 's'} added after this week's schedule was put on</span>
+            </div>
+            <div class="text-[11px] font-semibold text-sky-900 mt-0.5">Newest first. When you've worked them in, tap Mix In so they join the rest of the week.</div>
+          </div>
+          <button type="button" onclick="mixInNewLoads()" class="bg-white hover:bg-sky-100 border border-sky-500 text-sky-900 text-xs font-extrabold px-3 py-2 rounded-lg cursor-pointer">Mix In With Week</button>
+        </div>`);
+      fresh
+        .slice()
+        .sort((a, b) => String(b.createdAt || '9').localeCompare(String(a.createdAt || '9')) || (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''))
+        .forEach(load => {
+          const card = buildLoadCardElement(load, { showAvailability: true });
+          card.classList.add('ring-2', 'ring-sky-400');
+          card.insertAdjacentHTML(
+            'afterbegin',
+            `<div class="-mt-1 mb-1 text-[11px] font-black text-sky-800">&#127381; NEW &bull; added ${escapeHtml(loadAddedLabel(load))}</div>`
+          );
+          grid.appendChild(card);
+        });
+      if (original.length) {
+        header(`<div class="pt-2 border-t-2 border-slate-200 text-xs font-extrabold uppercase tracking-wider text-slate-600">Week's Schedule (${original.length} load${original.length === 1 ? '' : 's'})</div>`);
+        original.forEach(load => grid.appendChild(buildLoadCardElement(load)));
+      }
     }
 
     // Everything a dispatcher might type to find a load, lowercased into one string.
@@ -5080,7 +5541,79 @@
 
     Object.assign(window, { setDispatchSearch, clearDispatchSearch, setDispatchSearchIncludePaid });
 
-    function buildLoadCardElement(load) {
+    // Who could take this load, with each driver's other runs that day and why not
+    function driverAvailabilityHtml(load) {
+      const B = window.__modBalancer;
+      if (!B?.checkDriverEligibilityForLoad || !appState.drivers.length) return '';
+      const M = window.__modMath;
+      const isUnassigned = !load.driverId || load.driverId === OVERFLOW;
+      const groupIds = new Set([load.id, ...appState.loads.filter(o => M.isSplitPartner(o, load)).map(o => o.id)]);
+      const id = escapeHtml(load.id);
+      const runText = o =>
+        `${escapeHtml(formatTime12Hr(o.pickupTime) || '?')}&ndash;${escapeHtml(formatTime12Hr(o.dropoffTime) || '?')} ${escapeHtml(o.pickupFarm || '')}`;
+      const rows = appState.drivers.map(d => {
+        const others = appState.loads.filter(o => o.driverId === d.id && !o.paidAt && !groupIds.has(o.id));
+        const check = B.checkDriverEligibilityForLoad(d, load, others);
+        const sameDay = others
+          .filter(o => o.date === load.date)
+          .sort((a, b) => (a.pickupTime || '').localeCompare(b.pickupTime || ''));
+        return { d, check, sameDay, hasIt: d.id === load.driverId };
+      });
+      const free = rows.filter(r => r.check.ok);
+      rows.sort((a, b) => Number(b.check.ok) - Number(a.check.ok) || a.sameDay.length - b.sameDay.length);
+      const line = r => `
+        <div class="flex items-start justify-between gap-2 py-1 border-b border-slate-100 last:border-0">
+          <div class="min-w-0">
+            <div class="font-extrabold ${r.check.ok ? 'text-emerald-800' : 'text-slate-500'}">${r.check.ok ? '&#9989;' : '&#10060;'} ${escapeHtml(r.d.name)}${r.hasIt ? ' <span class="text-[10px] font-black text-slate-500">(has it now)</span>' : ''}</div>
+            <div class="text-[10px] font-semibold text-slate-500">${
+              r.sameDay.length ? `That day: ${r.sameDay.map(runText).join(', ')}` : 'Nothing else that day'
+            }${r.check.ok ? '' : ` &bull; <span class="text-red-700">${escapeHtml(r.check.reason)}</span>`}</div>
+          </div>
+          ${
+            r.hasIt
+              ? ''
+              : r.check.ok
+              ? `<button type="button" data-id="${id}" data-driver="${escapeHtml(r.d.id)}" onclick="reassignLoad(this.dataset.id, this.dataset.driver)" class="shrink-0 bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-extrabold px-2 py-1 rounded-md cursor-pointer">Give to ${escapeHtml(String(r.d.name).split(' ')[0])}</button>`
+              : `<button type="button" data-id="${id}" data-driver="${escapeHtml(r.d.id)}" data-name="${escapeHtml(r.d.name)}" data-reason="${escapeHtml(r.check.reason)}" onclick="forceLoadToDriver(this.dataset.id, this.dataset.driver, this.dataset.name, this.dataset.reason)" title="Give it to this driver even though it doesn't fit" class="shrink-0 bg-white hover:bg-amber-50 border border-amber-500 text-amber-900 text-[10px] font-extrabold px-2 py-1 rounded-md cursor-pointer">Give anyway</button>`
+          }
+        </div>`;
+      return `
+        <details class="bg-white border border-slate-300 rounded-xl px-2.5 py-2 text-[11px]" ${free.length ? '' : 'open'}>
+          <summary class="font-extrabold text-slate-800 cursor-pointer">&#128337; Who can take it? ${
+            free.length
+              ? `<span class="text-emerald-700">${free.length} driver${free.length === 1 ? '' : 's'} free</span>`
+              : '<span class="text-red-700">No driver has time</span>'
+          } <span class="text-slate-500 font-semibold">(${escapeHtml(formatDisplayDate(load.date))}, ${escapeHtml(formatTime12Hr(load.pickupTime) || 'no time')} &rarr; ${escapeHtml(formatTime12Hr(load.dropoffTime) || 'no time')})</span></summary>
+          <div class="mt-1.5">${rows.map(line).join('')}</div>
+          ${
+            isUnassigned
+              ? `<div class="mt-1.5 text-[10px] font-bold text-rose-800">In Overflow. Share it, or write an outside driver's name below.</div>`
+              : `<button type="button" data-id="${id}" onclick="reassignLoad(this.dataset.id, '${OVERFLOW}')" class="mt-2 w-full bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold px-2.5 py-1.5 rounded-lg cursor-pointer">&#10145; Send to Overflow</button>`
+          }
+        </details>`;
+    }
+
+    // Overflow load given to a driver outside the company: their name puts it on the pay sheet
+    function outsideDriverHtml(load) {
+      const id = escapeHtml(load.id);
+      if (load.outsideDriver) {
+        return `<div class="bg-indigo-50 border-2 border-indigo-400 rounded-xl px-2.5 py-2 text-[11px] flex items-center justify-between gap-2">
+            <div><div class="font-black text-indigo-950">&#128666; Outside driver: ${escapeHtml(load.outsideDriver)}</div><div class="font-semibold text-indigo-800">On the pay sheet${load.paidAt ? ' (paid)' : ''}</div></div>
+            ${load.paidAt ? '' : `<button type="button" data-id="${id}" onclick="setOutsideDriver(this.dataset.id, '')" class="shrink-0 bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-900 font-extrabold px-2 py-1 rounded-md cursor-pointer">Remove</button>`}
+          </div>`;
+      }
+      const isUnassigned = !load.driverId || load.driverId === OVERFLOW;
+      if (!isUnassigned || load.completed || load.paidAt) return '';
+      return `<form data-id="${id}" onsubmit="event.preventDefault(); setOutsideDriver(this.dataset.id, this.elements.outside.value)" class="bg-indigo-50 border border-indigo-200 rounded-xl px-2.5 py-2 space-y-1.5">
+          <label class="block text-[10px] font-black uppercase text-indigo-900">Gave it to an outside driver?</label>
+          <div class="flex gap-1.5">
+            <input name="outside" type="text" autocomplete="off" placeholder="Driver's name" class="flex-1 min-w-0 rounded-lg border border-indigo-300 bg-white px-2 py-1.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600" />
+            <button type="submit" class="shrink-0 bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg cursor-pointer">Save &rarr; Pay Sheet</button>
+          </div>
+        </form>`;
+    }
+
+    function buildLoadCardElement(load, opts = {}) {
       const card = document.createElement('div');
       card.className = `rounded-2xl border-2 p-4 flex flex-col justify-between space-y-3 transition ${
         load.needsReview
@@ -5156,6 +5689,8 @@
               ${
                 load.paidAt
                   ? '<span class="bg-slate-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Paid</span>'
+                  : load.outsideDriver
+                  ? '<span class="bg-indigo-700 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Outside Driver</span>'
                   : load.completed
                   ? '<span class="bg-emerald-700 text-white text-[10px] font-black px-2 py-0.5 rounded-full uppercase">Completed</span>'
                   : load.published
@@ -5197,6 +5732,8 @@
         </div>
 
         <div class="pt-2 border-t border-slate-200 space-y-2">
+          ${outsideDriverHtml(load)}
+          ${(opts.showAvailability || isUnassigned) && !load.completed && !load.paidAt && !load.outsideDriver ? driverAvailabilityHtml(load) : ''}
           ${
             !load.published && load.driverPinned && !isUnassigned
               ? `<div class="text-[10px] font-extrabold text-slate-500">&#128204; You picked this driver. Re-Balance won't move it, and it goes to them when pushed.</div>`
@@ -5230,7 +5767,7 @@
             </button>
             <div class="flex items-center gap-1.5">
               ${
-                load.completed
+                load.completed && !load.outsideDriver
                   ? `<button type="button" data-id="${id}" onclick="reopenCompletedLoad(this.dataset.id)" title="Driver tapped Completed by mistake? Put this load back on their open loads." class="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold cursor-pointer">&#8630; Not Completed</button>`
                   : ''
               }
@@ -5600,12 +6137,74 @@
         container.appendChild(block);
       });
 
+      // Overflow loads given to outside drivers (by the name written on the load)
+      if (selectedDriverId === 'ALL') {
+        const outside = [...carriedAll, ...completedLoads].filter(l => l.outsideDriver);
+        const byName = new Map();
+        outside.forEach(l => {
+          const key = l.outsideDriver.trim().toLowerCase();
+          if (!byName.has(key)) byName.set(key, { name: l.outsideDriver.trim(), loads: [] });
+          byName.get(key).loads.push(l);
+        });
+        [...byName.values()]
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .forEach(({ name, loads }) => {
+            loads.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+            const toPay = loads.filter(l => !l.payHold);
+            const total = sumLoadPay(toPay, appState.loads);
+            const block = document.createElement('div');
+            block.className = 'border-2 border-indigo-300 rounded-2xl overflow-hidden';
+            block.innerHTML = `
+              <div class="bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200">
+                <div>
+                  <span class="font-black text-indigo-950 text-base">&#128666; ${escapeHtml(name)}</span>
+                  <span class="text-[10px] font-black uppercase bg-indigo-700 text-white px-2 py-0.5 rounded-full ml-1">Outside Driver</span>
+                  <span class="text-xs font-bold text-slate-600 ml-2">(${countDistinctTrailerLoads(loads)} run${countDistinctTrailerLoads(loads) === 1 ? '' : 's'})</span>
+                </div>
+                <div class="flex items-center gap-3 flex-wrap">
+                  <span class="text-right leading-tight">
+                    <span class="block text-[10px] font-extrabold uppercase text-slate-500">Load pay</span>
+                    <span class="font-black text-lg text-emerald-800">$${total.toFixed(2)}</span>
+                  </span>
+                  <button type="button" data-name="${escapeHtml(name)}" onclick="requestMarkOutsidePaid(this.dataset.name)" class="no-print bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs px-3 py-1.5 rounded-lg cursor-pointer">Mark ${escapeHtml(name.split(' ')[0])} Paid</button>
+                </div>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs">
+                  <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-extrabold">
+                    <tr><th class="py-2 px-3">Date</th><th class="py-2 px-3">Move #</th><th class="py-2 px-3">Pickup Farm &rarr; Drop-Off</th><th class="py-2 px-3 text-right">Miles</th><th class="py-2 px-3 text-right">Load Pay</th><th class="py-2 px-3 no-print">Fix</th></tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-200">
+                    ${loads
+                      .map(
+                        l => `<tr class="${l.payHold ? 'bg-slate-100 text-slate-500' : ''}">
+                          <td class="py-2 px-3 font-bold">${escapeHtml(formatDisplayDate(l.date))}${l.payHold ? '<div class="text-[10px] font-black text-slate-700 uppercase">&#9208; On hold</div>' : ''}</td>
+                          <td class="py-2 px-3 font-extrabold">#${escapeHtml(l.moveNumber)} ${l.splitTag ? `(${escapeHtml(l.splitTag)})` : ''}</td>
+                          <td class="py-2 px-3">${escapeHtml(l.pickupFarm)} &rarr; ${escapeHtml(l.destination)}</td>
+                          <td class="py-2 px-3 text-right">${escapeHtml(l.miles)} mi</td>
+                          <td class="py-2 px-3 text-right font-extrabold text-emerald-800">${loadPayLabel(l, appState.loads)}</td>
+                          <td class="py-2 px-3 no-print"><div class="flex flex-wrap items-center gap-1">
+                            <button type="button" data-id="${escapeHtml(l.id)}" onclick="togglePayHold(this.dataset.id)" class="px-2 py-1 rounded-md ${l.payHold ? 'bg-slate-700 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300'} font-bold cursor-pointer">${l.payHold ? '&#9654; Release' : '&#9208; Hold'}</button>
+                            <button type="button" data-id="${escapeHtml(l.id)}" onclick="requestMarkOneLoadPaid(this.dataset.id)" class="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">$ Paid</button>
+                            <button type="button" data-id="${escapeHtml(l.id)}" onclick="openLoadModal(this.dataset.id)" class="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-bold cursor-pointer">Edit Pay</button>
+                            <button type="button" data-id="${escapeHtml(l.id)}" onclick="setOutsideDriver(this.dataset.id, '')" title="Take the name off: the load goes back to Overflow" class="px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold cursor-pointer">Remove Name</button>
+                          </div></td>
+                        </tr>`
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`;
+            container.appendChild(block);
+          });
+      }
+
       appendPaidForWeek(container, selectedDriverId, week);
       appendRecentlyPaid(container, selectedDriverId);
 
       // Completed loads whose driver was removed from the roster
       if (selectedDriverId === 'ALL') {
-        const orphaned = completedLoads.filter(l => !appState.drivers.some(d => d.id === l.driverId));
+        const orphaned = completedLoads.filter(l => !l.outsideDriver && !appState.drivers.some(d => d.id === l.driverId));
         if (orphaned.length) {
           const note = document.createElement('p');
           note.className = 'text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2';
@@ -6642,6 +7241,15 @@
       };
     }
 
+    // Which week tab the driver has open: 'this' or 'next'
+    let driverWeekTab = 'this';
+    function pickDriverWeekTab(tab) {
+      driverWeekTab = tab === 'next' ? 'next' : 'this';
+      renderDriverPrivatePortal();
+      document.getElementById('driver-week-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    window.pickDriverWeekTab = pickDriverWeekTab;
+
     export function renderDriverPrivatePortal() {
       const driver = appState.drivers.find(d => d.id === uiState.session.driverId);
       if (!driver) return;
@@ -6654,9 +7262,51 @@
       nameEl.textContent = driver.name;
 
       // The server only sends this driver's published loads; filtered here too as a backstop.
-      const myLoads = appState.loads
-        .filter(l => l.driverId === driver.id && l.published && !l.paidAt)
+      // Split into This Week and Next Week so next week's loads never mix in.
+      // Earlier weeks' unpaid loads stay on This Week; loads past next week aren't shown yet.
+      const W = window.__modStore;
+      const thisWeek = W.thisWeekMonday();
+      const nextWeek = W.addDaysToIso(thisWeek, 7);
+      const tabOf = l => {
+        const w = W.weekOfLoad(l);
+        return w <= thisWeek ? 'this' : w === nextWeek ? 'next' : '';
+      };
+      const allMyLoads = appState.loads
+        .filter(l => l.driverId === driver.id && l.published && !l.paidAt && tabOf(l))
         .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.pickupTime || '').localeCompare(b.pickupTime || ''));
+      const nextCount = countDistinctTrailerLoads(allMyLoads.filter(l => tabOf(l) === 'next'));
+      if (!nextCount) driverWeekTab = 'this';
+      const myLoads = allMyLoads.filter(l => tabOf(l) === driverWeekTab);
+      const thisCount = countDistinctTrailerLoads(allMyLoads.filter(l => tabOf(l) === 'this'));
+      const range = w => W.boardWeekLabel(w).replace('Week of ', '').replace(/ \(.*\)$/, '');
+
+      let tabsEl = document.getElementById('driver-week-tabs');
+      if (!tabsEl) {
+        tabsEl = document.createElement('div');
+        tabsEl.id = 'driver-week-tabs';
+        listEl.parentNode.insertBefore(tabsEl, listEl);
+      }
+      if (!nextCount) {
+        // Nothing pushed for next week yet: no tabs, just this week's list
+        tabsEl.innerHTML = '';
+        tabsEl.className = 'hidden';
+      } else {
+        tabsEl.className = 'mb-3 space-y-2';
+        const tab = (key, label, w, n) => {
+          const active = driverWeekTab === key;
+          return `<button type="button" onclick="pickDriverWeekTab('${key}')" class="flex-1 rounded-xl border-2 px-3 py-2.5 text-left cursor-pointer ${
+            active ? 'bg-haul-navy border-haul-navy text-white' : 'bg-white border-slate-300 text-slate-900'
+          }">
+            <span class="block font-black text-base">${label}${key === 'next' && !active ? ' <span class="ml-1 bg-haul-amber text-slate-950 text-[10px] font-black px-1.5 py-0.5 rounded-full align-middle">NEW</span>' : ''}</span>
+            <span class="block text-[11px] font-semibold ${active ? 'text-slate-200' : 'text-slate-500'}">${escapeHtml(range(w))} &bull; ${n} run${n === 1 ? '' : 's'}</span>
+          </button>`;
+        };
+        tabsEl.innerHTML =
+          `<div class="flex gap-2">${tab('this', 'This Week', thisWeek, thisCount)}${tab('next', 'Next Week', nextWeek, nextCount)}</div>` +
+          (driverWeekTab === 'next'
+            ? `<div class="bg-amber-50 border-2 border-amber-400 text-amber-950 rounded-xl px-3 py-2 text-xs font-extrabold">You're looking ahead at NEXT WEEK (${escapeHtml(range(nextWeek))}). <button type="button" onclick="pickDriverWeekTab('this')" class="underline cursor-pointer">Back to this week</button></div>`
+            : '');
+      }
 
       const trailerCount = countDistinctTrailerLoads(myLoads);
       // Drivers only ever see their own pay (and none at all when their pay is hidden, e.g. hourly)
@@ -6664,15 +7314,15 @@
       const myPay = myLoads.reduce((sum, l) => sum + (Number(l.driverPay) || 0), 0);
       if (statsEl) {
         statsEl.textContent =
-          `${trailerCount} assigned run${trailerCount === 1 ? '' : 's'}` + (payShown ? ` • $${myPay.toFixed(2)} your est. pay` : '');
+          `${driverWeekTab === 'next' ? 'Next week' : 'This week'}: ${trailerCount} assigned run${trailerCount === 1 ? '' : 's'}` + (payShown ? ` • $${myPay.toFixed(2)} your est. pay` : '');
       }
 
       listEl.innerHTML = '';
       if (myLoads.length === 0) {
         listEl.innerHTML = `
           <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center">
-            <p class="font-extrabold text-slate-800">No published loads assigned yet.</p>
-            <p class="text-xs text-slate-500 mt-1">Your schedule updates automatically as soon as Dispatch pushes loads live.</p>
+            <p class="font-extrabold text-slate-800">${nextCount ? 'No loads left for this week.' : 'No published loads assigned yet.'}</p>
+            <p class="text-xs text-slate-500 mt-1">${nextCount ? 'Tap Next Week above to see what you have coming up.' : 'Your schedule updates automatically as soon as Dispatch pushes loads live.'}</p>
           </div>
         `;
         return;
@@ -6687,7 +7337,7 @@
 
       let needsWashLookup = false;
       myLoads.forEach(load => {
-        const washInfo = washBayInstruction(load, myLoads);
+        const washInfo = washBayInstruction(load, allMyLoads);
         if (washInfo.needsLookup) needsWashLookup = true;
         const pickupMapQuery = encodeURIComponent(load.pickupAddress || load.pickupFarm || '');
         const dropoffMapQuery = encodeURIComponent(load.destinationAddress || load.destination || '');
@@ -6807,11 +7457,11 @@
       });
 
       // Look up the drive times once (on this phone), then show the wash bay
-      const signature = myLoads.map(l => `${l.id}:${l.pickupAddress}:${l.destinationAddress}:${l.pickupTime}`).join('|');
+      const signature = allMyLoads.map(l => `${l.id}:${l.pickupAddress}:${l.destinationAddress}:${l.pickupTime}`).join('|');
       if (needsWashLookup && washLookupDoneFor !== signature && window.__modExtractor?.prepareTurnaroundTimes) {
         washLookupDoneFor = signature;
         window.__modExtractor
-          .prepareTurnaroundTimes(myLoads.filter(l => !l.completed))
+          .prepareTurnaroundTimes(allMyLoads.filter(l => !l.completed))
           .then(() => renderDriverPrivatePortal())
           .catch(() => {});
       }
@@ -6849,7 +7499,11 @@
       initCloudSync,
       saveFarmLocation,
       normalizeFarmKey,
-      saveDriverWeekStats
+      saveDriverWeekStats,
+      inBoardWeek,
+      boardWeekStart,
+      boardWeekLabel,
+      weekOfLoad
     } = window.__modStore;
     const { autoBalanceIncomingBatch, checkDriverEligibilityForLoad } = window.__modBalancer;
     const {
@@ -7738,10 +8392,16 @@
 
     async function publishAllDraftLoads() {
       if (!requireDispatcher()) return;
-      const held = appState.loads.filter(l => !l.published && !l.paidAt && l.needsReview).length;
-      const changed = appState.loads.filter(l => !l.published && !l.paidAt && !l.needsReview);
+      // Only the week on the board: next week's drafts stay drafts while this week goes out
+      const held = appState.loads.filter(l => !l.published && !l.paidAt && l.needsReview && inBoardWeek(l)).length;
+      const changed = appState.loads.filter(l => !l.published && !l.paidAt && !l.needsReview && inBoardWeek(l));
       if (changed.length === 0) {
-        if (held) showToast(`${held} draft load${held === 1 ? ' is' : 's are'} flagged for review. Check ${held === 1 ? 'it' : 'them'} and tap "Mark Reviewed" first.`, 'error');
+        showToast(
+          held
+            ? `${held} draft load${held === 1 ? ' is' : 's are'} flagged for review. Check ${held === 1 ? 'it' : 'them'} and tap "Mark Reviewed" first.`
+            : `No draft loads to push for ${boardWeekLabel()}.`,
+          held ? 'error' : 'info'
+        );
         return;
       }
       changed.forEach(l => {
@@ -7751,7 +8411,10 @@
       if (await saveLoads(changed)) {
         const noDriver = changed.filter(l => !l.driverId || l.driverId === OVERFLOW).length;
         showToast(
-          `Pushed ${changed.length} load${changed.length === 1 ? '' : 's'} live to driver portals!` +
+          `Pushed ${changed.length} load${changed.length === 1 ? '' : 's'} for ${boardWeekLabel()} live to driver portals!` +
+            (boardWeekStart() > window.__modStore.addDaysToIso(window.__modStore.thisWeekMonday(), 7)
+              ? ' Drivers will see them once this becomes next week (their phones show this week and next week only).'
+              : '') +
             (held ? ` ${held} flagged for review ${held === 1 ? 'was' : 'were'} held back.` : '') +
             (noDriver ? ` ${noDriver} ha${noDriver === 1 ? 's' : 've'} no driver yet, so nobody sees ${noDriver === 1 ? 'it' : 'them'} until you pick one.` : ''),
           noDriver ? 'info' : 'success'
@@ -7971,6 +8634,14 @@
       if (!requireDispatcher()) return;
       const target = findLoad(loadId);
       if (!target) return;
+      // Taking a load back from an outside driver: it's an open load again
+      if (target.outsideDriver && !target.paidAt && newDriverId !== OVERFLOW) {
+        splitGroup(target).forEach(l => {
+          l.outsideDriver = null;
+          l.completed = false;
+          l.completedAt = null;
+        });
+      }
       // A completed load only moves to another driver with the dispatcher PIN
       if (target.completed && target.driverId !== newDriverId) {
         const ok = await askDispatcherPin(
@@ -8007,26 +8678,106 @@
       }
     }
 
+    // Overflow load given to a driver outside the company. Their name sends it to the
+    // pay sheet (as done); clearing the name puts it back in Overflow.
+    async function setOutsideDriver(loadId, name) {
+      if (!requireDispatcher()) return;
+      const target = findLoad(loadId);
+      if (!target || target.paidAt) return;
+      const clean = String(name || '').trim().slice(0, 80);
+      const wasName = target.outsideDriver;
+      if (!clean && !wasName) {
+        showToast("Type the outside driver's name first.", 'error');
+        return;
+      }
+      const group = splitGroup(target).filter(l => !l.paidAt);
+      const nowIso = new Date().toISOString();
+      group.forEach(l => {
+        l.outsideDriver = clean || null;
+        l.driverId = OVERFLOW;
+        l.driverPinned = false;
+        l.completed = Boolean(clean);
+        l.completedAt = clean ? l.completedAt || nowIso : null;
+      });
+      renderDispatcherDashboard();
+      if (await saveLoads(group)) {
+        showToast(
+          clean
+            ? `Given to ${clean}. It's on the pay sheet under Outside Drivers.`
+            : `Removed ${wasName}. The load is back in Overflow.`,
+          'success'
+        );
+      }
+    }
+
+    // Mark everything still unpaid for one outside driver as paid
+    function requestMarkOutsidePaid(name) {
+      if (!requireDispatcher()) return;
+      const key = String(name || '').trim().toLowerCase();
+      const week = val('payroll-week-filter') || 'ALL';
+      const weekOf = window.__payWeekOf;
+      const targets = appState.loads.filter(
+        l =>
+          l.outsideDriver &&
+          l.outsideDriver.trim().toLowerCase() === key &&
+          l.completed &&
+          !l.paidAt &&
+          !l.payHold &&
+          (week === 'ALL' || (weekOf(l.date) && weekOf(l.date) <= week))
+      );
+      if (!targets.length) {
+        showToast('Nothing unpaid for that driver.', 'info');
+        return;
+      }
+      const total = sumLoadPay(targets, appState.loads);
+      openConfirmModal({
+        action: { type: 'MARK_PAID', loadIds: targets.map(l => l.id) },
+        title: `Mark ${name} Paid?`,
+        summary: `Mark ${targets.length} load${targets.length === 1 ? '' : 's'} ($${total.toFixed(2)}) hauled by outside driver ${name} as paid? They will leave the pay sheet.`,
+        confirmLabel: 'Yes, Mark Paid'
+      });
+    }
+    Object.assign(window, { setOutsideDriver, requestMarkOutsidePaid });
+
     // Only re-balances Draft and Unassigned loads. Loads drivers can already see
     // keep their driver so nobody's schedule changes under them.
     async function rebalanceExistingWeek() {
       if (!requireDispatcher()) return;
       const isUnassigned = l => !l.driverId || l.driverId === OVERFLOW;
       const toBalance = appState.loads.filter(
-        l => !l.completed && !l.paidAt && (isUnassigned(l) || (!l.published && !l.driverPinned))
+        l => !l.completed && !l.paidAt && inBoardWeek(l) && (isUnassigned(l) || (!l.published && !l.driverPinned))
       );
       if (toBalance.length === 0) {
-        showToast('Nothing to re-balance. Loads you assigned by hand and live loads keep their driver.', 'info');
+        showToast(`Nothing to re-balance in ${boardWeekLabel()}. Loads you assigned by hand and live loads keep their driver.`, 'info');
         return;
       }
       showToast('Checking drive times between loads...', 'info');
       await prepareTurnaroundTimes(toBalance);
       const ids = new Set(toBalance.map(l => l.id));
+      const count = window.__modMath.countDistinctTrailerLoads;
+      // Live loads drivers already have stay exactly where they are
+      const liveKept = count(
+        appState.loads.filter(l => !ids.has(l.id) && inBoardWeek(l) && l.published && !l.completed && !l.paidAt && !isUnassigned(l))
+      );
       appState.loads = appState.loads.filter(l => !ids.has(l.id));
-      const res = autoBalanceIncomingBatch(toBalance);
+      autoBalanceIncomingBatch(toBalance);
       renderDispatcherDashboard();
+
+      // What happened, in plain words
+      const live = toBalance.filter(l => l.published);
+      const drafts = toBalance.filter(l => !l.published);
+      const parts = [];
+      if (drafts.length) {
+        const left = count(drafts.filter(isUnassigned));
+        parts.push(`Drafts re-balanced: ${count(drafts.filter(l => !isUnassigned(l)))} spread across drivers${left ? `, ${left} no one had time for (in Overflow)` : ''}.`);
+      }
+      if (live.length) {
+        const left = count(live.filter(isUnassigned));
+        parts.push(`Live unassigned loads: ${count(live.filter(l => !isUnassigned(l)))} added to drivers who had time${left ? `, ${left} still in Overflow` : ''}.`);
+      }
+      if (liveKept) parts.push(`${liveKept} live load${liveKept === 1 ? '' : 's'} already on drivers' phones ${liveKept === 1 ? 'was' : 'were'} not moved.`);
       if (await saveLoads(toBalance)) {
-        showToast(`Re-balanced ${toBalance.length} Draft/Unassigned loads (${res.assignedCount} assigned, ${res.overflowCount} unassigned). Live loads and loads you assigned by hand were not moved.`, 'success');
+        showToast(`${boardWeekLabel()}: ${parts.join(' ')} Loads you assigned by hand were not moved.`, 'success');
       }
     }
 
@@ -8063,13 +8814,20 @@
 
     function requestClearWeekVerification() {
       if (!requireDispatcher()) return;
-      const toDelete = appState.loads.filter(l => !l.completed);
-      const kept = appState.loads.length - toDelete.length;
+      // Only the week on the board; other weeks' loads are never touched
+      const week = boardWeekStart();
+      const inWeek = appState.loads.filter(l => !l.paidAt && weekOfLoad(l) === week);
+      const toDelete = inWeek.filter(l => !l.completed);
+      const kept = inWeek.length - toDelete.length;
+      if (!toDelete.length) {
+        showToast(`No open loads to clear in ${boardWeekLabel(week)}.`, 'info');
+        return;
+      }
       openConfirmModal({
-        action: { type: 'CLEAR_WEEK' },
-        title: 'Clear Weekly Schedule?',
+        action: { type: 'CLEAR_WEEK', week },
+        title: `Clear ${boardWeekLabel(week)}?`,
         summary:
-          `This permanently deletes ${toDelete.length} open load${toDelete.length === 1 ? '' : 's'} (not completed).` +
+          `This permanently deletes ${toDelete.length} open load${toDelete.length === 1 ? '' : 's'} (not completed) from ${boardWeekLabel(week)}. Loads in other weeks are not touched.` +
           (kept ? ` ${kept} completed load${kept === 1 ? '' : 's'} stay saved in each driver's Load History.` : ''),
         confirmLabel: 'Yes, Permanently Delete',
         needsPin: true
@@ -8388,15 +9146,15 @@
       } else if (action.type === 'CLEAR_WEEK') {
         if (!(await confirmDeletePin())) return;
         closeTwoStepDeleteModal();
-        await snapshotWeekStats(appState.loads);
-        const toDelete = appState.loads.filter(l => !l.completed);
+        await snapshotWeekStats(appState.loads.filter(l => weekOfLoad(l) === action.week));
+        const toDelete = appState.loads.filter(l => !l.completed && !l.paidAt && weekOfLoad(l) === action.week);
         const ids = new Set(toDelete.map(l => l.id));
         const goneLoads = toDelete.map(copyOf);
         appState.loads = appState.loads.filter(l => !ids.has(l.id));
         renderDispatcherDashboard();
         if (await deleteLoadsByIds([...ids])) {
           if (goneLoads.length) pushUndo({ type: 'RESTORE_LOADS', label: `cleared week (${goneLoads.length} loads)`, loads: goneLoads });
-          showToast(`Weekly schedule cleared (${ids.size} loads). Tap Undo at the top to bring them back.`, 'info');
+          showToast(`${boardWeekLabel(action.week)} cleared (${ids.size} loads). Tap Undo at the top to bring them back.`, 'info');
         }
       } else if (action.type === 'REMOVE_DRIVER') {
         closeTwoStepDeleteModal();
@@ -8464,7 +9222,8 @@
       document.getElementById('load-modal-delete-btn')?.classList.toggle('hidden', !existing);
       setVal('edit-load-id', existing ? existing.id : '');
       setVal('field-move-number', existing ? existing.moveNumber : '');
-      setVal('field-date', existing ? existing.date : todayLocalIso());
+      // A new load defaults to today, or to the Monday of the week being worked on
+      setVal('field-date', existing ? existing.date : inBoardWeek({ date: todayLocalIso() }) ? todayLocalIso() : boardWeekStart());
       const wantedDriver = existing ? existing.driverId : 'AUTO';
       driverSelect.value = [...driverSelect.options].some(o => o.value === wantedDriver) ? wantedDriver : OVERFLOW;
       setVal('field-pickup-time', existing ? existing.pickupTime : '06:00');
@@ -8804,8 +9563,16 @@
         reviewNote: existingLoad ? existingLoad.reviewNote || '' : '',
         payHold: existingLoad ? Boolean(existingLoad.payHold) : false,
         driverNote: existingLoad ? existingLoad.driverNote || '' : '',
-        driverNoteFor: existingLoad ? existingLoad.driverNoteFor || null : null
+        driverNoteFor: existingLoad ? existingLoad.driverNoteFor || null : null,
+        createdAt: existingLoad ? existingLoad.createdAt || null : null,
+        // Outside driver name stays while the load stays unassigned; picking a company driver takes it off
+        outsideDriver: existingLoad ? existingLoad.outsideDriver : undefined
       };
+      if (loadObj.outsideDriver && driverChoice !== OVERFLOW && !loadObj.paidAt) {
+        loadObj.outsideDriver = null;
+        loadObj.completed = false;
+        loadObj.completedAt = null;
+      }
 
       // Private driver note: just this load, or every load for the picked driver
       const noteText = val('field-driver-note').trim();
@@ -8883,11 +9650,13 @@
       }
       if (await saveLoads(changed)) {
         const assignedTo = findDriver(loadObj.driverId)?.name;
+        // Saved into a different week than the one on screen: say where it went
+        const otherWeek = !inBoardWeek(loadObj) ? ` It's in ${boardWeekLabel(weekOfLoad(loadObj))}; tap that week above to see it.` : '';
         if (timeOffWarning) {
           showToast(`Saved, but heads up: ${timeOffWarning}.`, 'error');
         } else {
           showToast(
-            existingLoad ? 'Load updated!' : `Load added as Draft${driverChoice === 'AUTO' ? ` (${assignedTo ? `assigned to ${assignedTo}` : 'no driver available: Unassigned'})` : ''}.`,
+            (existingLoad ? 'Load updated!' : `Load added as Draft${driverChoice === 'AUTO' ? ` (${assignedTo ? `assigned to ${assignedTo}` : 'no driver available: Unassigned'})` : ''}.`) + otherWeek,
             'success'
           );
         }
