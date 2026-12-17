@@ -2618,6 +2618,25 @@
       });
     }
 
+    // A farm's saved spot (pin or address). Exact name first, then a looser match that
+    // ignores words like Farm/Farms/LLC/Inc/The, so "Stauffer Farm" finds "Stauffer Farms LLC".
+    const looseFarmKey = name =>
+      normalizeFarmKey(name)
+        .split(' ')
+        .filter(w => w && !['farm', 'farms', 'llc', 'inc', 'the', 'and', 'co', 'ltd', 'lp'].includes(w))
+        .join(' ');
+    export function findFarmLocation(farmName) {
+      const key = normalizeFarmKey(farmName);
+      if (!key) return null;
+      const locs = appState.farmLocations || {};
+      if (locs[key]?.address) return locs[key];
+      const loose = looseFarmKey(farmName);
+      if (!loose) return null;
+      const hit = Object.entries(locs).find(([k, v]) => v?.address && looseFarmKey(v.name || k) === loose);
+      return hit ? hit[1] : null;
+    }
+    export const isPinnedLocation = loc => Boolean(loc && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lng)) && loc.lat !== null && loc.lng !== null);
+
     // Remembers where a farm is (an address, or a pin dropped on the map)
     export function saveFarmLocation(farmName, address, lat = null, lng = null) {
       const key = normalizeFarmKey(farmName);
@@ -2821,6 +2840,8 @@
     }
 
     window.__modStore = {
+      findFarmLocation,
+      isPinnedLocation,
       mondayOf,
       addDaysToIso,
       thisWeekMonday,
@@ -4154,9 +4175,16 @@
       // from the same farm (e.g. one you fixed by hand)
       const farmKey = f => normalizeFarmKey(f);
       const knownAddress = new Map();
-      // Saved farm locations (typed or dropped pins) come first
-      Object.entries(appState.farmLocations || {}).forEach(([k, v]) => {
-        if (v?.address) knownAddress.set(k, v.address);
+      // Saved farm locations (typed or dropped pins) come first. A dropped pin is used
+      // even when the sheet has an address, since the pin is the exact spot.
+      const S = window.__modStore;
+      loads.forEach(l => {
+        const saved = l.pickupFarm ? S.findFarmLocation(l.pickupFarm) : null;
+        if (saved && S.isPinnedLocation(saved)) {
+          l.pickupAddress = saved.address;
+          return;
+        }
+        if (saved && !String(l.pickupAddress || '').trim()) l.pickupAddress = saved.address;
       });
       [...appState.loads, ...loads].forEach(l => {
         const addr = String(l.pickupAddress || '').trim();
@@ -9367,6 +9395,18 @@
       showToast(`Removed the note kept on ${farm}.`, 'info');
     }
 
+    // When the farm name is finished (field left), fill its saved pin or address if blank
+    document.addEventListener('change', e => {
+      if (!e.target || e.target.id !== 'field-pickup-farm') return;
+      const farmName = e.target.value.trim();
+      const addrEl = document.getElementById('field-pickup-address');
+      if (!addrEl || addrEl.value.trim() || !farmName) return;
+      const saved = window.__modStore.findFarmLocation(farmName);
+      if (!saved) return;
+      addrEl.value = saved.address;
+      showToast(`${window.__modStore.isPinnedLocation(saved) ? 'Saved pin' : 'Saved address'} for ${saved.name || farmName} filled in. Tap "Get Miles".`, 'info');
+    });
+
     function onModalFarmOrMilesChange() {
       const farmName = val('field-pickup-farm').trim();
       const dest = val('field-destination').trim();
@@ -9499,7 +9539,7 @@
         pinState.marker = null;
       }
       // Start at the farm's saved pin, if it has one
-      const existing = (load?.pickupAddress || val('field-pickup-address') || appState.farmLocations[normalizeFarmKey(farmName)]?.address || '').match(PIN_RE);
+      const existing = (load?.pickupAddress || val('field-pickup-address') || window.__modStore.findFarmLocation(farmName)?.address || '').match(PIN_RE);
       setTimeout(() => {
         pinState.map.invalidateSize();
         if (existing) {
@@ -9556,7 +9596,15 @@
       if (pinState.fromEditForm) {
         const field = document.getElementById('field-pickup-address');
         if (field) field.value = addr;
-        showToast('Pin saved for this farm. Tap "Get Miles", then Save Load.', 'success');
+        const others = appState.loads.filter(
+          l => normalizeFarmKey(l.pickupFarm) === key && !l.paidAt && !l.completed && l.id !== pinState.loadId && !String(l.pickupAddress || '').trim()
+        );
+        others.forEach(l => (l.pickupAddress = addr));
+        if (others.length) saveLoads(others);
+        showToast(
+          `Pin saved for ${farmName}: every future load from this farm gets it${others.length ? `, and ${others.length} other open load${others.length === 1 ? '' : 's'} got it now` : ''}. Tap "Get Miles", then Save Load.`,
+          'success'
+        );
         return;
       }
 
