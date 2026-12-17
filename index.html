@@ -829,18 +829,20 @@
     <!-- Completed Loads & Driver Payroll Settlement Section -->
     <div class="panel-overlay" onclick="if (event.target === this) closeMenuPanels()">
     <section id="payroll-print-sheet" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-      <div class="bg-emerald-900 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="relative bg-emerald-900 text-white pl-5 pr-16 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <!-- Close: always in the upper right corner -->
+        <button
+          type="button"
+          onclick="closePayroll()"
+          aria-label="Close"
+          title="Close"
+          class="no-print absolute top-2.5 right-3 z-10 w-10 h-10 flex items-center justify-center text-white text-lg hover:text-white rounded-lg bg-white/15 hover:bg-white/30 font-black cursor-pointer"
+        >&#10005;</button>
         <div>
           <h3 class="font-extrabold text-base sm:text-lg">Completed Loads &amp; Driver Payroll</h3>
           <p class="text-xs text-emerald-200">Loads drivers mark Completed appear here until you mark them paid.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2 no-print">
-          <button
-            type="button"
-            onclick="closePayroll()"
-            aria-label="Close"
-            class="order-last text-white/80 hover:text-white px-2.5 py-1.5 rounded-lg bg-white/10 font-bold cursor-pointer"
-          >&#10005;</button>
           <select
             id="payroll-driver-filter"
             onchange="renderCompletedPayrollSection()"
