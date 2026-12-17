@@ -413,11 +413,13 @@
               <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Company Cloud Account</span>
               <span id="supabase-auth-status" class="text-[11px] font-bold text-slate-400">Not signed in</span>
             </div>
-            <div id="supabase-auth-form" class="space-y-2">
+            <form onsubmit="event.preventDefault(); signInSupabaseCompany()" id="supabase-auth-form" class="space-y-2">
               <div id="supabase-credential-fields" class="space-y-2">
               <input
                 type="email"
                 id="supabase-email-input"
+                name="email"
+                autocomplete="username"
                 placeholder="Dispatcher Email"
                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold focus:border-haul-navy focus:outline-none"
               />
@@ -425,6 +427,8 @@
                 <input
                   type="password"
                   id="supabase-password-input"
+                  name="password"
+                  autocomplete="current-password"
                   placeholder="Password"
                   class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold focus:border-haul-navy focus:outline-none"
                 />
@@ -452,8 +456,7 @@
               </div>
               <div class="flex gap-2 [&>button]:flex-1">
                 <button
-                  type="button"
-                  onclick="signInSupabaseCompany()"
+                  type="submit"
                   class="bg-slate-800 hover:bg-slate-900 text-white font-extrabold text-xs py-2 px-3 rounded-xl transition cursor-pointer"
                 >
                   Sign In
@@ -467,7 +470,7 @@
                   Create Company
                 </button>
               </div>
-            </div>
+            </form>
             <div id="supabase-signed-in-bar" class="hidden items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-xs">
               <span id="supabase-signed-in-label" class="font-bold text-emerald-950 truncate">Signed in</span>
               <button
@@ -483,7 +486,7 @@
       </div>
 
       <!-- Driver Phone Portal Login Card -->
-      <div id="login-card-driver" class="bg-white rounded-2xl shadow-md border border-slate-200 p-6 flex flex-col justify-between space-y-5">
+      <form onsubmit="event.preventDefault(); loginDriverWithSupabase()" id="login-card-driver" class="bg-white rounded-2xl shadow-md border border-slate-200 p-6 flex flex-col justify-between space-y-5">
         <div class="space-y-3">
           <div class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-black text-lg">
             DRV
@@ -499,8 +502,9 @@
             <input
               type="email"
               id="driver-auth-email"
+              name="email"
+              autocomplete="username"
               placeholder="driver@company.com"
-              onkeydown="if(event.key==='Enter') loginDriverWithSupabase()"
               class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:border-emerald-700 focus:outline-none"
             />
           </div>
@@ -511,8 +515,9 @@
             <input
               type="password"
               id="driver-auth-password"
+              name="password"
+              autocomplete="current-password"
               placeholder="Enter Password"
-              onkeydown="if(event.key==='Enter') loginDriverWithSupabase()"
               class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-bold focus:border-emerald-700 focus:outline-none"
             />
           </div>
@@ -544,8 +549,7 @@
         <div class="space-y-2.5">
           <div class="grid grid-cols-2 gap-2">
             <button
-              type="button"
-              onclick="loginDriverWithSupabase()"
+              type="submit"
               class="bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold py-3 px-4 rounded-xl shadow-sm text-sm transition cursor-pointer"
             >
               Driver Sign In
@@ -568,7 +572,7 @@
             New driver? Show Driver Full Name field to register
           </button>
         </div>
-      </div>
+      </form>
     </div>
   </main>
 
