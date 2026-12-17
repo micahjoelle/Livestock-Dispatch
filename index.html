@@ -234,6 +234,11 @@
     /* Header hides when scrolling down, comes back when scrolling up */
     #app-header { transition: transform 0.25s ease; will-change: transform; }
     #app-header.header-hidden { transform: translateY(-110%); }
+    /* Phones: the Driver Pay pop-up's green header slides away when you scroll the list down, back when you scroll up */
+    @media (max-width: 639px) {
+      #payroll-print-sheet > :first-child { transition: margin-top 0.25s ease; }
+      #payroll-print-sheet.panel-head-hidden > :first-child { margin-top: calc(-1 * var(--panel-head-h, 0px)); }
+    }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-900 font-sans antialiased min-h-screen flex flex-col">
@@ -7283,6 +7288,45 @@
       window.addEventListener('scroll', function () {
         if (!ticking) { ticking = true; requestAnimationFrame(onScroll); }
       }, { passive: true });
+    })();
+
+    // Phones: hide the Driver Pay pop-up's header while scrolling down its list, show it on scroll up
+    (function () {
+      let lastY = 0;
+      let quietUntil = 0;
+      function setHidden(sheet, hide) {
+        if (sheet.classList.contains('panel-head-hidden') === hide) return;
+        const head = sheet.firstElementChild;
+        if (hide && head) sheet.style.setProperty('--panel-head-h', head.offsetHeight + 'px');
+        sheet.classList.toggle('panel-head-hidden', hide);
+        quietUntil = Date.now() + 350; // the list grows/shrinks as the header moves; ignore that jump
+      }
+      document.addEventListener(
+        'scroll',
+        e => {
+          const list = e.target;
+          if (!list || list.id !== 'completed-payroll-container') return;
+          const sheet = document.getElementById('payroll-print-sheet');
+          if (!sheet) return;
+          const y = list.scrollTop;
+          if (window.innerWidth >= 640 || y < 40) {
+            setHidden(sheet, false);
+          } else if (Date.now() >= quietUntil) {
+            if (y > lastY + 8) setHidden(sheet, true);
+            else if (y < lastY - 8) setHidden(sheet, false);
+          }
+          if (Math.abs(y - lastY) > 8 || y < 40) lastY = y;
+        },
+        { capture: true, passive: true }
+      );
+      // Always start with the header showing when the pop-up opens
+      new MutationObserver(() => {
+        const sheet = document.getElementById('payroll-print-sheet');
+        if (sheet && sheet.classList.contains('hidden')) {
+          sheet.classList.remove('panel-head-hidden');
+          lastY = 0;
+        }
+      }).observe(document.getElementById('payroll-print-sheet') || document.body, { attributes: true, attributeFilter: ['class'] });
     })();
 
     Object.assign(window, { closeMenuPanels, toggleDispatcherMenu, closeDispatcherMenu, jumpToPayroll, closePayroll, shareOverflowLoads });
