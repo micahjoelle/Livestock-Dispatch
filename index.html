@@ -326,6 +326,7 @@
             <button type="button" onclick="closeDispatcherMenu(); openRosterModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128666; Drivers &amp; Availability</button>
             <button type="button" onclick="closeDispatcherMenu(); openPayAnalytics()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128202; Pay Analytics</button>
             <button type="button" onclick="closeDispatcherMenu(); openSettingsModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#9881; Pay &amp; AI Settings</button>
+            <button type="button" id="menu-switch-driver" onclick="closeDispatcherMenu(); switchToMyDriverPortal()" class="hidden w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128666; Switch to My Driver Portal</button>
             <div class="my-1 border-t border-slate-200"></div>
             <button type="button" onclick="closeDispatcherMenu(); logoutSession()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-red-700 hover:bg-red-50 cursor-pointer">&#128274; Lock / Switch</button>
           </div>
@@ -347,6 +348,7 @@
           </button>
           <div id="driver-menu" class="hidden absolute left-0 sm:left-auto sm:right-0 mt-2 w-64 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-50 no-print">
             <button type="button" onclick="closeDriverMenu(); openTimeOffModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128197; Days Off &amp; Back-By Times</button>
+            <button type="button" id="menu-switch-dispatch" onclick="closeDriverMenu(); switchToDispatchBoard()" class="hidden w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128421; Switch to Dispatch Board</button>
             <div class="my-1 border-t border-slate-200"></div>
             <button type="button" onclick="closeDriverMenu(); logoutSession()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-red-700 hover:bg-red-50 cursor-pointer">&#128274; Log Out</button>
           </div>
@@ -8291,7 +8293,66 @@
       }
       uiState.session = { role: 'dispatcher', driverId: null };
       switchActiveView('dispatcher');
+      if (localStorage.getItem(ADMIN_DRIVER_MODE_KEY) === '1' && (await adminDriverAvailable())) enterAdminDriverMode();
       return true;
+    }
+
+    // ---------------------------------------------------------------------------
+    // App owner only: switch between the dispatch board and your own driver portal
+    // without signing out. The owner account is linked to its own driver profile.
+    // ---------------------------------------------------------------------------
+    const ADMIN_DRIVER_MODE_KEY = 'livestock_admin_driver_mode';
+    let platformAdminCheck = null;
+    function isPlatformAdmin() {
+      const key = appState.companyId || '';
+      if (!platformAdminCheck || platformAdminCheck.key !== key) {
+        platformAdminCheck = {
+          key,
+          result: key ? supabase.rpc('can_invite_companies').then(({ data }) => data === true, () => false) : Promise.resolve(false)
+        };
+      }
+      return platformAdminCheck.result;
+    }
+    async function adminDriverAvailable() {
+      if (appState.memberRole !== 'owner' || !findDriver(appState.myDriverRecordId)) return false;
+      return isPlatformAdmin();
+    }
+    function forgetAdminDriverMode() {
+      try {
+        localStorage.removeItem(ADMIN_DRIVER_MODE_KEY);
+      } catch (e) {}
+    }
+    function enterAdminDriverMode() {
+      uiState.session = { role: 'driver', driverId: appState.myDriverRecordId, asAdmin: true };
+      try {
+        localStorage.setItem(ADMIN_DRIVER_MODE_KEY, '1');
+      } catch (e) {}
+      switchActiveView('driver');
+    }
+    async function switchToMyDriverPortal() {
+      if (uiState.session.role !== 'dispatcher' || !(await adminDriverAvailable())) {
+        showToast('Your driver profile is not linked to this account.', 'error');
+        return;
+      }
+      enterAdminDriverMode();
+    }
+    function switchToDispatchBoard() {
+      if (!uiState.session.asAdmin || !isStaff()) return;
+      forgetAdminDriverMode();
+      uiState.session = { role: 'dispatcher', driverId: null };
+      switchActiveView('dispatcher');
+    }
+    function updateAdminSwitchButtons() {
+      const toDriver = document.getElementById('menu-switch-driver');
+      const toDispatch = document.getElementById('menu-switch-dispatch');
+      toDispatch?.classList.toggle('hidden', !(uiState.session.role === 'driver' && uiState.session.asAdmin));
+      if (!toDriver) return;
+      toDriver.classList.add('hidden');
+      if (uiState.session.role === 'dispatcher') {
+        adminDriverAvailable().then(ok => {
+          if (ok && uiState.session.role === 'dispatcher') toDriver.classList.remove('hidden');
+        });
+      }
     }
 
     async function verifyDispatcherPin(pin) {
@@ -8535,10 +8596,11 @@
       forgetDispatcherUnlock();
       undoStack.length = 0;
       updateUndoButton();
-      if (uiState.session.role === 'driver') {
+      if (uiState.session.role === 'driver' && !uiState.session.asAdmin) {
         await supabase.auth.signOut();
         clearTenant();
       }
+      forgetAdminDriverMode();
       uiState.session = { role: null, driverId: null };
       closeAllModals();
       await updateSupabaseAuthUI();
@@ -8575,6 +8637,7 @@
       } else {
         document.getElementById('login-view').classList.remove('hidden');
       }
+      updateAdminSwitchButtons();
     }
 
     async function refreshActiveView() {
@@ -8685,8 +8748,20 @@
         buttonEl.textContent = 'Saving...';
       }
       try {
-        const { error } = await supabase.rpc('complete_load', { p_load_id: loadId });
-        if (error) throw error;
+        if (uiState.session.asAdmin) {
+          const target = findLoad(loadId);
+          if (!target || target.driverId !== uiState.session.driverId || !target.published) throw new Error('This load is not assigned to you.');
+          const nowIso = new Date().toISOString();
+          const group = splitGroup(target).filter(l => !l.completed && l.driverId === target.driverId && l.date === target.date);
+          group.forEach(l => {
+            l.completed = true;
+            l.completedAt = nowIso;
+          });
+          if (!(await saveLoads(group))) throw new Error('Save failed.');
+        } else {
+          const { error } = await supabase.rpc('complete_load', { p_load_id: loadId });
+          if (error) throw error;
+        }
         await fetchTenantDataFromSupabase();
         renderDriverPrivatePortal();
         showToast('Load marked Completed and sent to Dispatch Payroll!', 'success');
@@ -10545,6 +10620,8 @@
       toggleDriverRule,
       toggleDriverMenu,
       closeDriverMenu,
+      switchToMyDriverPortal,
+      switchToDispatchBoard,
       openTimeOffModal,
       closeTimeOffModal,
       timeOffShiftMonth,
