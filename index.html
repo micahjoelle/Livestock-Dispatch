@@ -326,6 +326,7 @@
             <button type="button" onclick="closeDispatcherMenu(); openRosterModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128666; Drivers &amp; Availability</button>
             <button type="button" onclick="closeDispatcherMenu(); openPayAnalytics()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128202; Pay Analytics</button>
             <button type="button" onclick="closeDispatcherMenu(); openSettingsModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#9881; Pay &amp; AI Settings</button>
+            <button type="button" onclick="closeDispatcherMenu(); openDeleteAccountModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-red-700 hover:bg-red-50 cursor-pointer">&#128465; Delete My Account</button>
             <button type="button" id="menu-switch-driver" onclick="closeDispatcherMenu(); switchToMyDriverPortal()" class="hidden w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128666; Switch to My Driver Portal</button>
             <div class="my-1 border-t border-slate-200"></div>
             <button type="button" onclick="closeDispatcherMenu(); logoutSession()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-red-700 hover:bg-red-50 cursor-pointer">&#128274; Lock / Switch</button>
@@ -348,6 +349,7 @@
           </button>
           <div id="driver-menu" class="hidden absolute left-0 sm:left-auto sm:right-0 mt-2 w-64 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-50 no-print">
             <button type="button" onclick="closeDriverMenu(); openTimeOffModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128197; Days Off &amp; Back-By Times</button>
+            <button type="button" id="menu-delete-account-driver" onclick="closeDriverMenu(); openDeleteAccountModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-red-700 hover:bg-red-50 cursor-pointer">&#128465; Delete My Account</button>
             <button type="button" id="menu-switch-dispatch" onclick="closeDriverMenu(); switchToDispatchBoard()" class="hidden w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128421; Switch to Dispatch Board</button>
             <div class="my-1 border-t border-slate-200"></div>
             <button type="button" onclick="closeDriverMenu(); logoutSession()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-red-700 hover:bg-red-50 cursor-pointer">&#128274; Log Out</button>
@@ -1277,6 +1279,24 @@
   </div>
 
   <!-- Forgot Dispatcher PIN (owner only) -->
+  <div id="delete-account-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden">
+      <div class="bg-red-800 text-white px-5 py-4 flex items-center justify-between">
+        <h3 class="font-extrabold text-lg">&#128465; Delete My Account</h3>
+        <button type="button" onclick="closeDeleteAccountModal()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <form class="p-5 space-y-3" onsubmit="event.preventDefault(); confirmDeleteAccount()">
+        <div id="delete-account-explain" class="text-xs text-slate-700 leading-snug space-y-2"></div>
+        <input type="password" id="delete-account-password" autocomplete="current-password" placeholder="Your account password" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold focus:border-red-700 focus:outline-none" />
+        <input type="text" id="delete-account-confirm" autocomplete="off" autocapitalize="characters" placeholder="Type DELETE" class="w-full rounded-xl border-2 border-red-300 px-3 py-2.5 text-sm font-black tracking-widest focus:border-red-700 focus:outline-none" />
+        <div class="flex gap-2">
+          <button type="button" onclick="closeDeleteAccountModal()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold py-3 rounded-xl cursor-pointer">Cancel</button>
+          <button type="submit" id="delete-account-btn" class="flex-1 bg-red-700 hover:bg-red-800 text-white font-extrabold py-3 rounded-xl cursor-pointer">Delete Forever</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="forgot-pin-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4 no-print">
     <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden">
       <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between">
@@ -8291,6 +8311,70 @@
       showToast('Signed out.', 'info');
     }
 
+    // ---------------------------------------------------------------------------
+    // Delete My Account (drivers, dispatchers and company owners). The server checks
+    // the password, never deletes the app owner's account, and deletes the whole
+    // company only when its only owner deletes their account.
+    // ---------------------------------------------------------------------------
+    function openDeleteAccountModal() {
+      const role = appState.memberRole;
+      const company = escapeHtml(appState.companyName || 'your company');
+      const box = document.getElementById('delete-account-explain');
+      if (box) {
+        box.innerHTML =
+          role === 'owner'
+            ? `<p class="font-extrabold text-red-800">You are an owner of ${company}.</p>
+               <p>If you are its only owner, this deletes your login <strong>and the whole company</strong>: every load, driver, pay record, farm and note. Other dispatchers and drivers will no longer be able to use it.</p>
+               <p class="font-bold">This cannot be undone. Print any pay records you need first.</p>`
+            : role === 'dispatcher'
+            ? `<p>This deletes your dispatcher login. ${company}'s loads, drivers and pay records stay with the company.</p>
+               <p class="font-bold">This cannot be undone.</p>`
+            : `<p>This deletes your driver login and signs you out.</p>
+               <p>Your name stays on ${company}'s roster and past loads so pay records stay correct. Ask your dispatcher if you want it removed from the roster too.</p>
+               <p class="font-bold">This cannot be undone.</p>`;
+      }
+      document.getElementById('delete-account-password').value = '';
+      document.getElementById('delete-account-confirm').value = '';
+      document.getElementById('delete-account-modal').classList.remove('hidden');
+    }
+    function closeDeleteAccountModal() {
+      document.getElementById('delete-account-modal').classList.add('hidden');
+    }
+    async function confirmDeleteAccount() {
+      const password = val('delete-account-password');
+      const confirmText = val('delete-account-confirm').trim().toUpperCase();
+      if (!password) return showToast('Enter your password.', 'error');
+      if (confirmText !== 'DELETE') return showToast('Type DELETE to confirm.', 'error');
+      const btn = document.getElementById('delete-account-btn');
+      btn.disabled = true;
+      btn.textContent = 'Deleting...';
+      try {
+        const { data, error } = await supabase.functions.invoke('delete-account', { body: { password, confirm: confirmText } });
+        if (error) {
+          let msg = '';
+          try {
+            msg = (await error.context.json()).error || '';
+          } catch (e) {}
+          throw new Error(msg || friendlyError(error, 'Could not delete the account.'));
+        }
+        if (!data?.deleted) throw new Error('Could not delete the account.');
+        closeDeleteAccountModal();
+        forgetDispatcherUnlock();
+        forgetAdminDriverMode();
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        clearTenant();
+        uiState.session = { role: null, driverId: null };
+        await updateSupabaseAuthUI();
+        switchActiveView('login');
+        showToast(data.companyDeleted ? 'Your account and company were deleted.' : 'Your account was deleted.', 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not delete the account.', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Delete Forever';
+      }
+    }
+
     // After the PIN is entered once, this device stays on the board through page
     // refreshes until the dispatcher taps Lock / Switch or signs out.
     const DISPATCHER_UNLOCK_KEY = 'livestock_dispatcher_unlock';
@@ -8370,6 +8454,7 @@
       const toDriver = document.getElementById('menu-switch-driver');
       const toDispatch = document.getElementById('menu-switch-dispatch');
       toDispatch?.classList.toggle('hidden', !(uiState.session.role === 'driver' && uiState.session.asAdmin));
+      document.getElementById('menu-delete-account-driver')?.classList.toggle('hidden', Boolean(uiState.session.asAdmin));
       if (!toDriver) return;
       toDriver.classList.add('hidden');
       if (uiState.session.role === 'dispatcher') {
@@ -10646,6 +10731,9 @@
       closeDriverMenu,
       switchToMyDriverPortal,
       switchToDispatchBoard,
+      openDeleteAccountModal,
+      closeDeleteAccountModal,
+      confirmDeleteAccount,
       openTimeOffModal,
       closeTimeOffModal,
       timeOffShiftMonth,
