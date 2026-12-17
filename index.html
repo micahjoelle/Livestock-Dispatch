@@ -7319,10 +7319,11 @@
         },
         { capture: true, passive: true }
       );
-      // Always start with the header showing when the pop-up opens
+      // Always start with the header showing when the pop-up opens. Only touch the class when it is
+      // actually set: changing it again would re-trigger this watcher and freeze the page.
       new MutationObserver(() => {
         const sheet = document.getElementById('payroll-print-sheet');
-        if (sheet && sheet.classList.contains('hidden')) {
+        if (sheet && sheet.classList.contains('hidden') && sheet.classList.contains('panel-head-hidden')) {
           sheet.classList.remove('panel-head-hidden');
           lastY = 0;
         }
