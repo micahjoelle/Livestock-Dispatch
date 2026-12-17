@@ -8824,10 +8824,19 @@
       if (!requireDispatcher()) return;
       const target = findLoad(loadId);
       if (!target) return;
-      // Taking a load back from an outside driver: it's an open load again
+      // Taking a load back from an outside driver (PIN needed): it's an open load again
       if (target.outsideDriver && !target.paidAt && newDriverId !== OVERFLOW) {
+        const label = target.moveNumber ? `Move #${target.moveNumber}` : target.pickupFarm || 'this load';
+        const ok = await askDispatcherPin(
+          `Remove outside driver ${target.outsideDriver} from ${label} and give it to ${findDriver(newDriverId)?.name || 'another driver'}? Enter the dispatcher PIN.`
+        );
+        if (!ok) {
+          renderDispatcherDashboard(); // put the drop-down back
+          return;
+        }
         splitGroup(target).forEach(l => {
           l.outsideDriver = null;
+          l.outsideDriverPhone = null;
           l.completed = false;
           l.completedAt = null;
         });
@@ -8879,6 +8888,14 @@
       if (!clean && !wasName) {
         showToast("Type the outside driver's name first.", 'error');
         return;
+      }
+      // Taking a load away from an outside driver needs the dispatcher PIN
+      if (wasName && clean !== wasName) {
+        const label = target.moveNumber ? `Move #${target.moveNumber}` : target.pickupFarm || 'this load';
+        const ok = await askDispatcherPin(
+          `Remove outside driver ${wasName} from ${label} (${formatDisplayDate(target.date)})? It comes off the pay sheet${clean ? ` and goes to ${clean}` : ' and goes back to Unassigned'}. Enter the dispatcher PIN.`
+        );
+        if (!ok) return;
       }
       const group = splitGroup(target).filter(l => !l.paidAt);
       const nowIso = new Date().toISOString();
@@ -9820,10 +9837,12 @@
         driverNoteFor: existingLoad ? existingLoad.driverNoteFor || null : null,
         createdAt: existingLoad ? existingLoad.createdAt || null : null,
         // Outside driver name stays while the load stays unassigned; picking a company driver takes it off
-        outsideDriver: existingLoad ? existingLoad.outsideDriver : undefined
+        outsideDriver: existingLoad ? existingLoad.outsideDriver : undefined,
+        outsideDriverPhone: existingLoad ? existingLoad.outsideDriverPhone : undefined
       };
       if (loadObj.outsideDriver && driverChoice !== OVERFLOW && !loadObj.paidAt) {
         loadObj.outsideDriver = null;
+        loadObj.outsideDriverPhone = null;
         loadObj.completed = false;
         loadObj.completedAt = null;
       }
