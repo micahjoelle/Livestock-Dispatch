@@ -8393,6 +8393,8 @@
         }
         const sub = document.getElementById('login-subheading');
         if (sub) sub.textContent = 'Enter your email, a password and your name, then tap Create My Dispatcher Login. Ask the company owner for the Dispatcher PIN.';
+        const head = document.getElementById('login-heading');
+        if (head) head.textContent = 'Join as a Dispatcher';
       }
       const cInvite = params.get('company_invite');
       if (cInvite && !invite && !dInvite) {
