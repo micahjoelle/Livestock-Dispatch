@@ -373,7 +373,7 @@
   <main id="login-view" class="flex-1 max-w-4xl w-full mx-auto px-4 py-8 sm:py-12 flex flex-col justify-center">
     <div class="text-center mb-8">
       <span class="inline-block bg-amber-100 text-amber-900 font-extrabold text-xs uppercase tracking-wider px-3 py-1 rounded-full mb-2">
-        Hog &amp; Livestock Transport Operations
+        Livestock Transport Operations
       </span>
       <h2 id="login-heading" class="text-2xl sm:text-3xl font-black text-slate-900">Sign In to Dispatch or Driver Portal</h2>
       <p id="login-subheading" class="text-sm text-slate-600 mt-1">
@@ -1041,8 +1041,13 @@
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Livestock / Head</label>
-            <input type="text" id="field-livestock" value="Market Hogs" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold" />
+            <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Livestock</label>
+            <input type="text" id="field-livestock" value="" placeholder="e.g. Market Hogs, Steers, Pairs" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold" />
+            <div class="grid grid-cols-2 gap-1.5 mt-1.5">
+              <input type="number" id="field-head-count" min="0" placeholder="Head" title="Number of animals" oninput="updateModalWeightHint()" class="w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-bold" />
+              <input type="number" id="field-avg-weight" min="0" placeholder="Avg lb" title="Average weight per head (lb)" oninput="updateModalWeightHint()" class="w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-bold" />
+            </div>
+            <p id="field-weight-hint" class="text-[11px] font-bold mt-1 text-slate-500"></p>
           </div>
           <div>
             <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Loaded Miles</label>
@@ -1347,6 +1352,14 @@
             <button type="button" id="setup-search-btn" onclick="searchSetupPlaces()" class="shrink-0 bg-haul-navy text-white font-extrabold text-sm px-4 rounded-xl cursor-pointer">Search</button>
           </div>
           <p class="text-[11px] text-slate-500">Finds packing plants, sale barns and livestock wash bays within about 175 miles. Check the ones you use regularly.</p>
+        </div>
+        <div class="space-y-1.5">
+          <label for="setup-livestock" class="block text-xs font-extrabold uppercase text-slate-600">What do you haul?</label>
+          <select id="setup-livestock" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-bold">
+            <option value="hogs">Hogs</option>
+            <option value="cattle">Cattle</option>
+            <option value="both">Hogs and cattle</option>
+          </select>
         </div>
         <div>
           <div class="text-xs font-extrabold uppercase text-slate-700 mb-1">Drop-off plants &amp; sale barns</div>
@@ -1952,6 +1965,26 @@
     }
     export const stateName = code => US_STATES[code] || code || '';
 
+    // What the company hauls sets the wording used when a load doesn't say
+    export function defaultLivestock() {
+      const kind = COMPANY_SETUP.features?.livestock;
+      return kind === 'cattle' ? 'Cattle' : kind === 'both' ? '' : 'Market Hogs';
+    }
+    // A 5-axle, 80,000 lb truck with a livestock trailer carries roughly 48,000 lb of animals
+    export const MAX_PAYLOAD_LBS = 48000;
+    // "42 hd · avg 1,350 lb · 56,700 lb" plus whether it looks over the legal weight
+    export function headWeightInfo(load) {
+      const head = Number(load?.headCount) || 0;
+      const avg = Number(load?.avgWeightLbs) || 0;
+      if (!head && !avg) return { text: '', over: false, total: 0 };
+      const total = head && avg ? head * avg : 0;
+      const parts = [];
+      if (head) parts.push(`${head} hd`);
+      if (avg) parts.push(`avg ${avg.toLocaleString('en-US')} lb`);
+      if (total) parts.push(`${total.toLocaleString('en-US')} lb total`);
+      return { text: parts.join(' · '), over: total > MAX_PAYLOAD_LBS, total };
+    }
+
     // Loads this company's places after sign-in (rows from company_places)
     export function setCompanyPlaces(rows, company = {}) {
       const list = Array.isArray(rows) ? rows : [];
@@ -2092,6 +2125,9 @@
       setCompanyPlaces,
       addressState,
       stateName,
+      defaultLivestock,
+      headWeightInfo,
+      MAX_PAYLOAD_LBS,
       UNLOAD_MINUTES,
       WASH_MINUTES,
       isLocalPlant,
@@ -2348,6 +2384,8 @@
       if (load.outsideDriver !== undefined) row.outside_driver = String(load.outsideDriver || '').trim() || null;
       if (load.outsideDriverPhone !== undefined) row.outside_driver_phone = String(load.outsideDriverPhone || '').trim() || null;
       if (load.dropoffDate !== undefined) row.dropoff_date = load.dropoffDate && load.dropoffDate > (load.date || '') ? load.dropoffDate : null;
+      if (load.headCount !== undefined) row.head_count = Number(load.headCount) > 0 ? Math.round(Number(load.headCount)) : null;
+      if (load.avgWeightLbs !== undefined) row.avg_weight_lbs = Number(load.avgWeightLbs) > 0 ? Math.round(Number(load.avgWeightLbs)) : null;
       return row;
     }
     function mapLoadToDbRowBase(load, companyId) {
@@ -2425,6 +2463,8 @@
         outsideDriver: row.outside_driver === undefined ? undefined : row.outside_driver || null,
         outsideDriverPhone: row.outside_driver_phone === undefined ? undefined : row.outside_driver_phone || null,
         dropoffDate: row.dropoff_date === undefined ? undefined : row.dropoff_date || null, // later drop-off day, if any
+        headCount: row.head_count === undefined ? undefined : row.head_count ?? null,
+        avgWeightLbs: row.avg_weight_lbs === undefined ? undefined : row.avg_weight_lbs ?? null,
         standingNote: row.standing_note || '' // only filled in for the driver's own portal
       };
     }
@@ -4172,7 +4212,7 @@
     // Removes a phone number and any brackets left around it
     const stripPhone = s => s.replace(PHONE_RE, '').replace(/\(\s*\)/g, '').replace(/[\s,;-]+$/, '').trim();
     const ZIP_RE = /\b[A-Z]{2},?\s+\d{5}(?:-\d{4})?\b/g;
-    const LIVESTOCK_RE = /\b(?:hogs?|pigs?|culls?|sows?|boars?|head|gilts?|feeders?)\b/i;
+    const LIVESTOCK_RE = /\b(?:hogs?|pigs?|culls?|sows?|boars?|head|hd|gilts?|feeders?|cattle|steers?|heifers?|cows?|bulls?|calves|calf|pairs|fats|yearlings?)\b/i;
 
     // ---------------------------------------------------------------------------
     // Google Maps driving miles (Routes API) from the pickup farm to the plant
@@ -4677,7 +4717,8 @@
           farmerPhone: '',
           destination: (m[4] || '').trim(),
           destinationAddress: '',
-          livestock: m[3] ? `${m[3]} Hogs` : '',
+          livestock: m[3] ? `${m[3]} ${({ cattle: 'Cattle', both: 'Head' })[window.__modMath.COMPANY_SETUP.features?.livestock] || 'Hogs'}` : '',
+          headCount: m[3] ? Number(m[3]) : null,
           miles: null,
           rawClipping: rawSeg
         });
@@ -4993,7 +5034,7 @@
         : 'Use';
 
       const systemPrompt = `You are an exhaustive, zero-omission livestock hauling dispatch parser.
-    Process EVERY SINGLE PAGE of the attached document from top to bottom and extract 100% of all individual hog/livestock loads without skipping, summarizing, omitting, or truncating any row or field.
+    Process EVERY SINGLE PAGE of the attached document from top to bottom and extract 100% of all individual livestock loads (hogs or cattle) without skipping, summarizing, omitting, or truncating any row or field.
     CRITICAL RULES:
     1. Completeness & Zero Truncation: Read every line, table cell, header, footer, and note on every page. Never stop early, never abbreviate text, and never omit any load—even if a load spans across a page break or appears in dense multi-column tables.
     2. Move Number & dates: Every load has a Move Number (digits only). "date" is the PICKUP date (the P: row), not the plant date printed at the end of the P: row. "dropoffDate" is the arrival/drop-off date (the A: row) when it is written; return "" if it isn't. Convert dates to YYYY-MM-DD. If the year is not printed, use the year that puts the date closest to today (${today}).
@@ -5007,7 +5048,8 @@
     5. Text messages & screenshots: The input may be a casual text message or a phone screenshot instead of a dispatch sheet (e.g. "Load at Jon Stauffer at 5, load 170 for leidys at 9"). Each "load at <farm> at <time>" is one load: pickupFarm is the farm, pickupTime is the time. Times are a.m. unless the message says pm/afternoon/evening. A bare number of animals ("170", "load 170") is the head count; put it in livestock (e.g. "170 Market Hogs"). "for <plant>" or "to <plant>" is the destination (a short name means that plant's full name). "at 9" after the destination is the dropoffTime. Words like "tomorrow" or a weekday mean that date relative to today (${today}).${aheadNote} Ignore phone UI text (names, timestamps of the messages, "Delivered", keyboard, battery, etc.).
     6. Destination rule: ${clemensRule} ONLY the drop-off actually written for that load; if none is written, return destination "" and destinationAddress "". Never guess a plant.${plantNote}
     8. Times: pickupTime and dropoffTime must be times actually written for that load. If a time is not written, return "". Never fill in 9:00, 6:00 or any estimated time.
-    7. Culls: If a load has culls (cull sows/hogs riding with the load), ALWAYS include them in the livestock field with the count, e.g. "160 Market Hogs + 8 Culls", and keep the cull line in rawClipping. Never drop culls.`;
+    7. Culls: If a load has culls (cull sows/hogs riding with the load), ALWAYS include them in the livestock field with the count, e.g. "160 Market Hogs + 8 Culls", and keep the cull line in rawClipping. Never drop culls.
+    9. Livestock & weight: Loads can be hogs or cattle (steers, heifers, cows, bulls, calves, pairs, feeders, fats, yearlings, bred cows). Put the animal type and count in livestock as written (e.g. "42 Steers", "160 Market Hogs + 8 Culls", "35 Pairs"). Also return headCount = the number of head written for that load (0 if none), and avgWeight = the average pounds per head if a weight is written (e.g. "avg 1,350#", "wt 850", "1350 lbs"); if only a total load weight is written, divide it by the head count. Return 0 when no weight is written. Never guess a weight.`;
 
       const responseSchema = {
         type: 'OBJECT',
@@ -5029,6 +5071,8 @@
                 destination: { type: 'STRING' },
                 destinationAddress: { type: 'STRING' },
                 livestock: { type: 'STRING' },
+                headCount: { type: 'NUMBER' },
+                avgWeight: { type: 'NUMBER' },
                 miles: { type: 'NUMBER' },
                 rawClipping: { type: 'STRING' }
               },
@@ -5265,7 +5309,9 @@
             farmerPhone: String(raw.farmerPhone || '').trim(),
             destination: dropOff.destination,
             destinationAddress: dropOff.destinationAddress,
-            livestock: String(raw.livestock || '').trim() || 'Market Hogs',
+            livestock: String(raw.livestock || '').trim() || window.__modMath.defaultLivestock(),
+            headCount: Number(raw.headCount) > 0 ? Math.round(Number(raw.headCount)) : (Number(String(raw.livestock || '').match(/\d{1,4}/)?.[0]) || null),
+            avgWeightLbs: Number(raw.avgWeight) > 0 ? Math.round(Number(raw.avgWeight)) : null,
             miles,
             customPay: null,
             pay: calculateLoadPay(miles, farmName, null, dropOff.destination, Boolean(normalizeSplitKey(raw.splitTag))),
@@ -6165,7 +6211,7 @@
           </div>
 
           <div class="flex items-center justify-between text-xs pt-1">
-            <span class="font-semibold text-slate-600">${escapeHtml(load.livestock || 'Market Hogs')} &bull; ${escapeHtml(load.miles)} mi</span>
+            <span class="font-semibold text-slate-600">${escapeHtml(load.livestock || window.__modMath.defaultLivestock() || 'Livestock')}${(() => { const w = window.__modMath.headWeightInfo(load); return w.text ? ` &bull; <span class="${w.over ? 'text-red-700 font-extrabold' : ''}">${escapeHtml(w.text)}${w.over ? ' &#9888;' : ''}</span>` : ''; })()} &bull; ${escapeHtml(load.miles)} mi</span>
             <span class="font-black text-base text-emerald-800">${loadPayLabel(load, appState.loads)}</span>
           </div>
         </div>
@@ -7956,7 +8002,7 @@
           </div>
 
           <div class="text-xs text-slate-600 font-semibold flex items-center justify-between">
-            <span>Livestock: <strong class="text-slate-900">${escapeHtml(load.livestock || 'Market Hogs')}</strong></span>
+            <span>Livestock: <strong class="text-slate-900">${escapeHtml(load.livestock || window.__modMath.defaultLivestock() || 'Livestock')}</strong>${(() => { const w = window.__modMath.headWeightInfo(load); return w.text ? ` <span class="${w.over ? 'text-red-700 font-extrabold' : 'text-slate-500'}">(${escapeHtml(w.text)})</span>` : ''; })()}</span>
             <span>${escapeHtml(load.miles)} loaded miles</span>
           </div>
 
@@ -10048,7 +10094,10 @@
       const defPlant = (window.__modMath.COMPANY_PLANTS || []).find(p => p.isDefault);
       setVal('field-destination', existing ? existing.destination : defPlant ? defPlant.name : '');
       setVal('field-destination-address', existing ? existing.destinationAddress : '');
-      setVal('field-livestock', existing ? existing.livestock : 'Market Hogs');
+      setVal('field-livestock', existing ? existing.livestock : window.__modMath.defaultLivestock());
+      setVal('field-head-count', existing && existing.headCount ? existing.headCount : '');
+      setVal('field-avg-weight', existing && existing.avgWeightLbs ? existing.avgWeightLbs : '');
+      updateModalWeightHint();
       setVal('field-miles', existing ? existing.miles : 65);
       setVal('field-custom-pay', existing && existing.customPay ? existing.customPay : '');
       setVal('field-notes', existing ? existing.rawClipping : '');
@@ -10126,6 +10175,14 @@
     document.addEventListener('input', e => {
       if (e.target && e.target.id === 'field-destination') onModalFarmOrMilesChange();
     });
+
+    function updateModalWeightHint() {
+      const el = document.getElementById('field-weight-hint');
+      if (!el) return;
+      const info = window.__modMath.headWeightInfo({ headCount: val('field-head-count'), avgWeightLbs: val('field-avg-weight') });
+      el.textContent = info.total ? `${info.total.toLocaleString('en-US')} lb total${info.over ? ' — over ~48,000 lb, check the weight' : ''}` : '';
+      el.className = `text-[11px] font-bold mt-1 ${info.over ? 'text-red-700' : 'text-slate-500'}`;
+    }
 
     async function fillModalMilesFromGoogle() {
       const setVal = (id, v) => {
@@ -10392,7 +10449,9 @@
         farmerPhone: val('field-farmer-phone').trim(),
         destination: val('field-destination').trim(),
         destinationAddress: val('field-destination-address').trim(),
-        livestock: val('field-livestock').trim() || 'Market Hogs',
+        livestock: val('field-livestock').trim() || window.__modMath.defaultLivestock(),
+        headCount: Number(val('field-head-count')) > 0 ? Math.round(Number(val('field-head-count'))) : null,
+        avgWeightLbs: Number(val('field-avg-weight')) > 0 ? Math.round(Number(val('field-avg-weight'))) : null,
         miles,
         customPay,
         pay,
@@ -10894,6 +10953,7 @@
       M.COMPANY_PLANTS.forEach(p => add('plant', p));
       M.LOCAL_WASHBAYS.forEach(p => add('washbay', p));
       document.getElementById('setup-area').value = M.COMPANY_SETUP.homeArea || '';
+      document.getElementById('setup-livestock').value = M.COMPANY_SETUP.features?.livestock || 'hogs';
       document.getElementById('setup-subtitle').textContent =
         appState.companySetupDone === false
           ? 'Welcome! Type where you haul most, then check the plants and wash bays you use. You can change these any time in Settings.'
@@ -11025,7 +11085,8 @@
           if (ins.error) throw ins.error;
         }
         const area = val('setup-area').trim();
-        const upd = await supabase.from('companies').update({ setup_done: true, home_area: area || null }).eq('id', companyId);
+        const features = { ...(window.__modMath.COMPANY_SETUP.features || {}), livestock: val('setup-livestock') || 'hogs' };
+        const upd = await supabase.from('companies').update({ setup_done: true, home_area: area || null, features }).eq('id', companyId);
         if (upd.error) throw upd.error;
         appState.companySetupDone = true;
         await fetchTenantDataFromSupabase();
@@ -11413,6 +11474,7 @@
       searchSetupPlaces,
       addSetupPlaceByHand,
       saveCompanySetup,
+      updateModalWeightHint,
       confirmDeleteCompany,
       saveLockedApiKeys,
       openSettingsModal,
