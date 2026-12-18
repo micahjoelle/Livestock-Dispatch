@@ -1230,6 +1230,10 @@
           </div>
         </div>
 
+        <button type="button" onclick="closeSettingsModal(); openCompanySetup()" class="w-full bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-extrabold text-sm py-2.5 rounded-xl cursor-pointer">
+          &#128205; Plants &amp; Wash Bays
+        </button>
+
         <div id="company-invite-box" class="hidden bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-200 space-y-2">
           <label class="block text-xs font-extrabold uppercase text-emerald-900">Invite a New Trucking Company</label>
           <p class="text-[11px] text-slate-600 leading-snug">
@@ -1237,6 +1241,11 @@
             and get their own separate dispatch board and drivers. They never see your loads or drivers.
             The link works once and expires in 14 days. Only you (the app owner) see this button.
           </p>
+          <label for="company-invite-preset" class="block text-[10px] font-extrabold uppercase text-emerald-900">Starting setup</label>
+          <select id="company-invite-preset" class="w-full rounded-xl border border-emerald-300 bg-white px-3 py-2 text-xs font-bold">
+            <option value="">Anywhere in the US (they pick their own plants and wash bays)</option>
+            <option value="se_pa">Southeast PA / Clemens (Clemens, Leidy's, Lebanon &amp; Denver wash bays)</option>
+          </select>
           <button type="button" onclick="copyCompanyInviteLink()" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm py-2.5 rounded-xl cursor-pointer">
             Copy New Company Invite Link
           </button>
@@ -1293,6 +1302,56 @@
           <button type="submit" id="delete-account-btn" class="flex-1 bg-red-700 hover:bg-red-800 text-white font-extrabold py-3 rounded-xl cursor-pointer">Delete Forever</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Company setup: area, then the plants and wash bays this company uses -->
+  <div id="company-setup-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[65] flex items-center justify-center p-2 sm:p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[95vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="font-extrabold text-lg">Plants &amp; Wash Bays</h3>
+          <p id="setup-subtitle" class="text-[11px] text-white/80 font-semibold">Pick the places you haul to and wash at. You can change these any time in Settings.</p>
+        </div>
+        <button type="button" onclick="closeCompanySetup()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <div class="p-4 sm:p-5 space-y-4 overflow-y-auto">
+        <div class="space-y-1.5">
+          <label for="setup-area" class="block text-xs font-extrabold uppercase text-slate-600">Where do you do most of your hauling?</label>
+          <div class="flex gap-2">
+            <input type="text" id="setup-area" placeholder="Town, county or state, e.g. Sioux Center, IA" onkeydown="if (event.key === 'Enter') { event.preventDefault(); searchSetupPlaces(); }" class="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold" />
+            <button type="button" id="setup-search-btn" onclick="searchSetupPlaces()" class="shrink-0 bg-haul-navy text-white font-extrabold text-sm px-4 rounded-xl cursor-pointer">Search</button>
+          </div>
+          <p class="text-[11px] text-slate-500">Finds packing plants, sale barns and livestock wash bays within about 175 miles. Check the ones you use regularly.</p>
+        </div>
+        <div>
+          <div class="text-xs font-extrabold uppercase text-slate-700 mb-1">Drop-off plants &amp; sale barns</div>
+          <div id="setup-plant-list" class="space-y-1 text-xs"></div>
+        </div>
+        <div>
+          <div class="text-xs font-extrabold uppercase text-slate-700 mb-1">Wash bays</div>
+          <div id="setup-wash-list" class="space-y-1 text-xs"></div>
+        </div>
+        <div class="bg-slate-50 rounded-xl border border-slate-200 p-3 space-y-2">
+          <div class="text-xs font-extrabold uppercase text-slate-700">Add one that isn't listed</div>
+          <div class="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] gap-2">
+            <input type="text" id="setup-add-name" placeholder="Name (e.g. Smith's Wash Out)" class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs font-semibold" />
+            <input type="text" id="setup-add-address" placeholder="Full address with town and state" class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs font-semibold" />
+            <select id="setup-add-kind" class="rounded-lg border border-slate-300 px-2 py-2 text-xs font-bold">
+              <option value="plant">Drop-off</option>
+              <option value="washbay">Wash bay</option>
+            </select>
+          </div>
+          <button type="button" onclick="addSetupPlaceByHand()" class="w-full bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-extrabold text-xs py-2 rounded-lg cursor-pointer">+ Add</button>
+        </div>
+      </div>
+      <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-between items-center gap-2 shrink-0">
+        <span id="setup-count" class="text-[11px] font-bold text-slate-500"></span>
+        <div class="flex gap-2">
+          <button type="button" onclick="closeCompanySetup()" class="px-4 py-2 rounded-xl border border-slate-300 font-bold text-sm cursor-pointer">Later</button>
+          <button type="button" id="setup-save-btn" onclick="saveCompanySetup()" class="bg-haul-navy text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Save</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -5343,6 +5402,7 @@
     }
 
     window.__modExtractor = {
+      callGoogleProxy,
       toggleOriginalPdfViewer,
       clearEmailUploadInputs,
       handleEmailFileUpload,
@@ -8919,6 +8979,11 @@
         dispHeader.classList.remove('hidden');
         dispHeader.classList.add('flex');
         renderDispatcherDashboard();
+        // A new company picks its plants and wash bays the first time the owner opens the board
+        if (appState.companySetupDone === false && appState.memberRole === 'owner' && !setupPromptShown) {
+          setupPromptShown = true;
+          openCompanySetup();
+        }
       } else if (viewName === 'driver') {
         document.getElementById('driver-portal-view').classList.remove('hidden');
         drvHeader.classList.remove('hidden');
@@ -10714,6 +10779,174 @@
         .join('');
     }
 
+
+    // ---------------------------------------------------------------------------
+    // Plants & Wash Bays: a company types its hauling area, the app finds packing
+    // plants, sale barns and livestock wash bays near it (Google Places), and they
+    // check the ones they use. Saved per company in company_places.
+    // ---------------------------------------------------------------------------
+    let setupPromptShown = false;
+    // key -> { key, kind, name, address, state, lat, lng, placeId, aliases, isDefault, checked }
+    let setupItems = new Map();
+    const setupKey = (name, address) => `${String(name).toLowerCase().trim()}|${String(address).toLowerCase().trim()}`;
+
+    function openCompanySetup() {
+      if (!requireDispatcher()) return;
+      const M = window.__modMath;
+      setupItems = new Map();
+      const add = (kind, p) => {
+        const key = setupKey(p.name, p.address);
+        setupItems.set(key, { key, kind, name: p.name, address: p.address, state: p.state || M.addressState(p.address), lat: p.lat, lng: p.lng, placeId: p.placeId || null, aliases: p.aliases || [], isDefault: Boolean(p.isDefault), checked: true, saved: true });
+      };
+      M.COMPANY_PLANTS.forEach(p => add('plant', p));
+      M.LOCAL_WASHBAYS.forEach(p => add('washbay', p));
+      document.getElementById('setup-area').value = M.COMPANY_SETUP.homeArea || '';
+      document.getElementById('setup-subtitle').textContent =
+        appState.companySetupDone === false
+          ? 'Welcome! Type where you haul most, then check the plants and wash bays you use. You can change these any time in Settings.'
+          : 'Pick the places you haul to and wash at. Search a new area to find more.';
+      renderSetupLists();
+      document.getElementById('company-setup-modal').classList.remove('hidden');
+    }
+    function closeCompanySetup() {
+      document.getElementById('company-setup-modal').classList.add('hidden');
+    }
+
+    function renderSetupLists() {
+      const row = it => `
+        <label class="flex items-start gap-2 bg-white rounded-lg border ${it.checked ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-200'} px-2.5 py-2 cursor-pointer">
+          <input type="checkbox" class="mt-0.5" data-key="${escapeHtml(it.key)}" ${it.checked ? 'checked' : ''} onchange="toggleSetupItem(this.dataset.key, this.checked)" />
+          <span class="min-w-0">
+            <span class="block font-extrabold text-slate-900">${escapeHtml(it.name)}${it.saved ? ' <span class="text-[10px] font-bold text-emerald-700">saved</span>' : ''}</span>
+            <span class="block text-[11px] text-slate-600">${escapeHtml(it.address || 'no address')}</span>
+          </span>
+        </label>`;
+      const list = kind => {
+        const items = [...setupItems.values()].filter(i => i.kind === kind).sort((a, b) => (b.checked - a.checked) || a.name.localeCompare(b.name));
+        return items.length ? items.map(row).join('') : '<p class="text-slate-500 font-semibold">None yet. Search your area above, or add one by hand.</p>';
+      };
+      document.getElementById('setup-plant-list').innerHTML = list('plant');
+      document.getElementById('setup-wash-list').innerHTML = list('washbay');
+      const n = [...setupItems.values()].filter(i => i.checked);
+      document.getElementById('setup-count').textContent = `${n.filter(i => i.kind === 'plant').length} drop-offs, ${n.filter(i => i.kind === 'washbay').length} wash bays checked`;
+    }
+    function toggleSetupItem(key, on) {
+      const it = setupItems.get(key);
+      if (it) it.checked = Boolean(on);
+      renderSetupLists();
+    }
+
+    async function placesSearch(query, rect, max = 20) {
+      const res = await window.__modExtractor.callGoogleProxy({ action: 'places', query, rect, max });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = body?.error?.message || `HTTP ${res.status}`;
+        throw new Error(/permission denied|not been used|disabled|PERMISSION_DENIED/i.test(msg) ? 'Google place search is not turned on yet for this app (the app owner needs to enable Places API).' : `Google: ${msg}`);
+      }
+      return (body.places || []).filter(p => p.businessStatus !== 'CLOSED_PERMANENTLY');
+    }
+
+    async function searchSetupPlaces() {
+      const area = val('setup-area').trim();
+      if (!area) return showToast('Type the town, county or state you haul in most.', 'error');
+      const btn = document.getElementById('setup-search-btn');
+      btn.disabled = true;
+      btn.textContent = 'Searching...';
+      try {
+        const [center] = await placesSearch(area, null, 1);
+        const loc = center?.location;
+        if (!loc) throw new Error("Couldn't find that area. Try a town and state, like \"Worthington, MN\".");
+        // About 175 miles each way
+        const dLat = 2.5;
+        const dLng = 2.5 / Math.max(0.3, Math.cos((loc.latitude * Math.PI) / 180));
+        const rect = { south: loc.latitude - dLat, north: loc.latitude + dLat, west: loc.longitude - dLng, east: loc.longitude + dLng };
+        const plantQueries = ['pork processing plant', 'hog packing plant', 'beef packing plant', 'meat packing plant', 'livestock auction', 'cattle sale barn'];
+        const washQueries = ['livestock truck wash', 'livestock trailer washout', 'truck wash'];
+        const run = qs => Promise.all(qs.map(q => placesSearch(q, rect).catch(e => (e.message.includes('not turned on') ? Promise.reject(e) : []))));
+        const [plantSets, washSets] = await Promise.all([run(plantQueries), run(washQueries)]);
+        const M = window.__modMath;
+        let added = 0;
+        const seenIds = new Set([...setupItems.values()].map(i => i.placeId).filter(Boolean));
+        const addFrom = (sets, kind) =>
+          sets.flat().forEach(p => {
+            if (!p?.id || seenIds.has(p.id)) return;
+            seenIds.add(p.id);
+            const name = p.displayName?.text || '';
+            const address = p.formattedAddress || '';
+            const key = setupKey(name, address);
+            if (!name || setupItems.has(key)) return;
+            setupItems.set(key, { key, kind, name, address: address.replace(/,\s*USA$/, ''), state: M.addressState(address), lat: p.location?.latitude ?? null, lng: p.location?.longitude ?? null, placeId: p.id, aliases: [], isDefault: false, checked: false, saved: false });
+            added++;
+          });
+        addFrom(washSets, 'washbay');
+        addFrom(plantSets, 'plant');
+        renderSetupLists();
+        showToast(added ? `Found ${added} places near ${area}. Check the ones you use.` : `Nothing new found near ${area}. You can add places by hand.`, added ? 'success' : 'info');
+      } catch (err) {
+        showToast(err.message || 'Search failed.', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Search';
+      }
+    }
+
+    function addSetupPlaceByHand() {
+      const name = val('setup-add-name').trim();
+      const address = val('setup-add-address').trim();
+      const kind = val('setup-add-kind') === 'washbay' ? 'washbay' : 'plant';
+      if (!name || !address) return showToast('Enter a name and a full address.', 'error');
+      const key = setupKey(name, address);
+      setupItems.set(key, { key, kind, name, address, state: window.__modMath.addressState(address), lat: null, lng: null, placeId: null, aliases: [], isDefault: false, checked: true, saved: false });
+      document.getElementById('setup-add-name').value = '';
+      document.getElementById('setup-add-address').value = '';
+      renderSetupLists();
+    }
+
+    async function saveCompanySetup() {
+      const chosen = [...setupItems.values()].filter(i => i.checked);
+      const btn = document.getElementById('setup-save-btn');
+      btn.disabled = true;
+      btn.textContent = 'Saving...';
+      try {
+        const companyId = appState.companyId;
+        // The first plant becomes the default when none is marked
+        const plants = chosen.filter(i => i.kind === 'plant');
+        if (plants.length && !plants.some(p => p.isDefault)) plants[0].isDefault = true;
+        const rows = chosen.map((i, n) => ({
+          company_id: companyId,
+          kind: i.kind,
+          name: i.name,
+          address: i.address,
+          aliases: i.aliases,
+          state: i.state || null,
+          lat: i.lat,
+          lng: i.lng,
+          google_place_id: i.placeId,
+          is_default: i.kind === 'plant' && i.isDefault,
+          sort: n + 1
+        }));
+        const del = await supabase.from('company_places').delete().eq('company_id', companyId);
+        if (del.error) throw del.error;
+        if (rows.length) {
+          const ins = await supabase.from('company_places').insert(rows);
+          if (ins.error) throw ins.error;
+        }
+        const area = val('setup-area').trim();
+        const upd = await supabase.from('companies').update({ setup_done: true, home_area: area || null }).eq('id', companyId);
+        if (upd.error) throw upd.error;
+        appState.companySetupDone = true;
+        await fetchTenantDataFromSupabase();
+        closeCompanySetup();
+        renderDispatcherDashboard();
+        showToast(`Saved ${plants.length} drop-offs and ${chosen.length - plants.length} wash bays.`, 'success');
+      } catch (err) {
+        showToast(friendlyError(err, 'Could not save.'), 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Save';
+      }
+    }
+
     // App owner: delete another company. Logins and passwords go now; data is kept one year.
     let adminCompanyCache = [];
     let deleteCompanyId = null;
@@ -10772,7 +11005,8 @@
 
     // One-time link for another trucking company to set up its own separate account.
     async function copyCompanyInviteLink() {
-      const { data: token, error } = await supabase.rpc('create_company_invite');
+      const preset = val('company-invite-preset') || null;
+      const { data: token, error } = await supabase.rpc('create_company_invite', { p_preset: preset });
       if (error || !token) {
         showToast(friendlyError(error, 'Could not create a company invite.'), 'error');
         return;
@@ -10974,6 +11208,12 @@
       loadAdminCompanyList,
       openDeleteCompanyModal,
       closeDeleteCompanyModal,
+      openCompanySetup,
+      closeCompanySetup,
+      toggleSetupItem,
+      searchSetupPlaces,
+      addSetupPlaceByHand,
+      saveCompanySetup,
       confirmDeleteCompany,
       saveLockedApiKeys,
       openSettingsModal,
