@@ -1256,6 +1256,9 @@
           <p class="text-[11px] text-slate-500 leading-snug">Each dispatcher gets their own login. They still need the Dispatcher PIN to open the board. Change History shows who added, moved or changed loads and drivers.</p>
         </div>
 
+        <button type="button" onclick="closeSettingsModal(); openOnboarding()" class="w-full bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-extrabold text-sm py-2.5 rounded-xl cursor-pointer">
+          &#129517; Run First-Time Setup Again
+        </button>
         <button type="button" onclick="closeSettingsModal(); openCompanySetup()" class="w-full bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-extrabold text-sm py-2.5 rounded-xl cursor-pointer">
           &#128205; Plants &amp; Wash Bays
         </button>
@@ -1383,6 +1386,24 @@
         <input type="search" id="activity-search" placeholder="Search a Move #, farm, driver or dispatcher" oninput="renderActivityLog()" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
       </div>
       <div id="activity-list" class="p-3 overflow-y-auto space-y-1 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- First-time setup: walks a new company through getting ready -->
+  <div id="onboarding-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[63] flex items-stretch sm:items-center justify-center sm:p-4 no-print">
+    <div class="bg-white sm:rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl sm:max-h-[94vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 shrink-0">
+        <div class="flex items-center justify-between">
+          <h3 id="ob-title" class="font-extrabold text-lg">Let's set up your company</h3>
+          <button type="button" onclick="onboardingSkip()" class="text-[11px] font-bold text-white/70 hover:text-white cursor-pointer">Skip for now</button>
+        </div>
+        <div id="ob-steps" class="flex gap-1.5 mt-3"></div>
+      </div>
+      <div id="ob-body" class="flex-1 overflow-y-auto p-4 sm:p-5"></div>
+      <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-between items-center gap-2 shrink-0">
+        <button type="button" id="ob-back" onclick="onboardingBack()" class="px-4 py-2 rounded-xl border border-slate-300 font-bold text-sm cursor-pointer">Back</button>
+        <button type="button" id="ob-next" onclick="onboardingNext()" class="bg-haul-navy text-white font-extrabold px-6 py-2.5 rounded-xl text-sm cursor-pointer">Next</button>
+      </div>
     </div>
   </div>
 
@@ -8600,6 +8621,8 @@
     let invoices = [];
     let customers = [];
     let billedLoadIds = new Set();
+    let lineText = new Map(); // invoice id -> text of its items (for search)
+    let search = '';
     let editing = null; // invoice being built/edited: { id?, number, customerId, billTo, issueDate, dueDate, status, notes, taxRate, lines: [...] }
 
     const money = n => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -8630,7 +8653,7 @@
       const [inv, cus, lines, comp] = await Promise.all([
         supabase.from('invoices').select('*').eq('company_id', appState.companyId).order('number', { ascending: false }).limit(500),
         supabase.from('customers').select('*').eq('company_id', appState.companyId).order('name'),
-        supabase.from('invoice_lines').select('load_id').eq('company_id', appState.companyId).not('load_id', 'is', null),
+        supabase.from('invoice_lines').select('invoice_id, load_id, description').eq('company_id', appState.companyId).limit(20000),
         supabase.from('companies').select('invoice_settings').eq('id', appState.companyId).maybeSingle()
       ]);
       if (inv.error || cus.error) {
@@ -8639,7 +8662,9 @@
       }
       invoices = inv.data || [];
       customers = cus.data || [];
-      billedLoadIds = new Set((lines.data || []).map(r => r.load_id));
+      billedLoadIds = new Set((lines.data || []).map(r => r.load_id).filter(Boolean));
+      lineText = new Map();
+      (lines.data || []).forEach(r => lineText.set(r.invoice_id, `${lineText.get(r.invoice_id) || ''} ${r.description || ''}`));
       appState.invoiceSettings = comp.data?.invoice_settings || {};
       return true;
     }
@@ -8669,9 +8694,13 @@
     // ---------------- Invoice list ----------------
     function renderList() {
       const body = document.getElementById('inv-body');
+      const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+      const haystack = i =>
+        `#${i.number} ${i.number} ${i.bill_to?.name || ''} ${i.bill_to?.email || ''} ${i.notes || ''} ${Number(i.total).toFixed(2)} ${i.issue_date} ${LABEL[statusOf(i)]} ${lineText.get(i.id) || ''}`.toLowerCase();
       const shown = invoices.filter(i => {
         const st = statusOf(i);
-        return filter === 'all' ? true : filter === 'unpaid' ? ['sent', 'overdue', 'draft'].includes(st) : st === filter;
+        const inFilter = words.length || filter === 'all' ? true : filter === 'unpaid' ? ['sent', 'overdue', 'draft'].includes(st) : st === filter;
+        return inFilter && words.every(w => haystack(i).includes(w));
       });
       const owed = invoices.filter(i => ['sent', 'overdue'].includes(statusOf(i))).reduce((s, i) => s + Number(i.total), 0);
       const late = invoices.filter(i => statusOf(i) === 'overdue').reduce((s, i) => s + Number(i.total), 0);
@@ -8681,6 +8710,7 @@
           <div class="rounded-xl border border-slate-200 p-3"><div class="text-[11px] font-extrabold uppercase text-slate-500">Owed to you</div><div class="text-xl font-black text-slate-900">${money(owed)}</div></div>
           <div class="rounded-xl border ${late ? 'border-red-300 bg-red-50' : 'border-slate-200'} p-3"><div class="text-[11px] font-extrabold uppercase text-slate-500">Overdue</div><div class="text-xl font-black ${late ? 'text-red-700' : 'text-slate-900'}">${money(late)}</div></div>
         </div>
+        <input id="inv-search" type="search" value="${escapeHtml(search)}" oninput="invSearch(this.value)" placeholder="&#128269; Search customer, invoice #, Move #, farm, amount..." class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold mb-2" />
         <div class="flex flex-wrap items-center gap-1.5 mb-3">
           ${chip('unpaid', 'Unpaid')}${chip('overdue', 'Overdue')}${chip('paid', 'Paid')}${chip('all', 'All')}
           <button type="button" onclick="newInvoice()" class="ml-auto bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm px-4 py-2 rounded-xl cursor-pointer">+ New Invoice</button>
@@ -8703,9 +8733,21 @@
                     </button>`;
                   })
                   .join('')
-              : '<p class="text-slate-500 font-semibold py-6 text-center">No invoices here yet. Tap + New Invoice.</p>'
+              : `<p class="text-slate-500 font-semibold py-6 text-center">${words.length ? 'No invoices match your search.' : 'No invoices here yet. Tap + New Invoice.'}</p>`
           }
         </div>`;
+    }
+    // Searches every invoice (all statuses) while something is typed
+    function invSearch(text) {
+      search = text;
+      const el = document.getElementById('inv-search');
+      const pos = el ? el.selectionStart : null;
+      renderList();
+      const again = document.getElementById('inv-search');
+      if (again) {
+        again.focus();
+        if (pos !== null) again.setSelectionRange(pos, pos);
+      }
     }
     function invFilter(f) {
       filter = f;
@@ -8804,45 +8846,196 @@
       renderCustomers();
     }
 
-    // ---------------- My business (printed on invoices) ----------------
-    function renderSettings() {
+    // ---------------- My business: details and how invoices look ----------------
+    const COLORS = ['#0f2a4a', '#1d4ed8', '#047857', '#b91c1c', '#7c3aed', '#c2410c', '#334155', '#111827'];
+    function businessFormHtml() {
       const s = settings();
-      document.getElementById('inv-body').innerHTML = `
-        <div class="space-y-2 max-w-xl">
-          <p class="text-xs text-slate-600">This prints at the top of every invoice.</p>
-          <input id="is-name" value="${escapeHtml(s.business_name || appState.companyName || '')}" placeholder="Business name" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
-          <textarea id="is-address" rows="2" placeholder="Business address" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">${escapeHtml(s.address || '')}</textarea>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input id="is-phone" value="${escapeHtml(s.phone || '')}" placeholder="Phone" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
-            <input id="is-email" value="${escapeHtml(s.email || '')}" placeholder="Email" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+      const color = s.color || '#0f2a4a';
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="space-y-2">
+            <div class="flex items-center gap-3">
+              <div id="is-logo-box" class="w-28 h-16 rounded-xl border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden bg-white">
+                ${s.logo ? `<img src="${s.logo}" alt="Logo" class="max-w-full max-h-full object-contain" />` : '<span class="text-[11px] font-bold text-slate-400">No logo</span>'}
+              </div>
+              <div class="space-y-1">
+                <label class="inline-block bg-white border border-slate-300 hover:bg-slate-50 rounded-lg px-3 py-1.5 text-xs font-extrabold text-slate-800 cursor-pointer">&#128444; ${s.logo ? 'Change logo' : 'Add your logo'}
+                  <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="hidden" onchange="invLogoPicked(this.files[0]); this.value=''" />
+                </label>
+                ${s.logo ? `<button type="button" onclick="invLogoRemove()" class="block text-[11px] font-bold text-red-600 hover:underline cursor-pointer">Remove logo</button>` : ''}
+              </div>
+            </div>
+            <input id="is-name" value="${escapeHtml(s.business_name || appState.companyName || '')}" oninput="invPreview()" placeholder="Business name" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+            <textarea id="is-address" rows="2" oninput="invPreview()" placeholder="Business address" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">${escapeHtml(s.address || '')}</textarea>
+            <div class="grid grid-cols-2 gap-2">
+              <input id="is-phone" value="${escapeHtml(s.phone || '')}" oninput="invPreview()" placeholder="Phone" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+              <input id="is-email" value="${escapeHtml(s.email || '')}" oninput="invPreview()" placeholder="Email" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+            </div>
+            <div>
+              <div class="text-[11px] font-extrabold uppercase text-slate-600 mb-1">Invoice color</div>
+              <div class="flex flex-wrap items-center gap-1.5" id="is-colors">
+                ${COLORS.map(c => `<button type="button" data-c="${c}" onclick="invPickColor(this.dataset.c)" style="background:${c}" class="w-8 h-8 rounded-full border-2 ${c === color ? 'border-amber-400 ring-2 ring-amber-300' : 'border-white'} shadow cursor-pointer" title="${c}"></button>`).join('')}
+                <input type="color" id="is-color" value="${escapeHtml(color)}" oninput="invPickColor(this.value)" class="w-8 h-8 rounded cursor-pointer" title="Pick any color" />
+              </div>
+            </div>
+            <div>
+              <div class="text-[11px] font-extrabold uppercase text-slate-600 mb-1">Style</div>
+              <select id="is-style" onchange="invPreview()" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold">
+                <option value="classic" ${s.style !== 'bold' && s.style !== 'simple' ? 'selected' : ''}>Classic</option>
+                <option value="bold" ${s.style === 'bold' ? 'selected' : ''}>Bold (colored header band)</option>
+                <option value="simple" ${s.style === 'simple' ? 'selected' : ''}>Simple (black and white)</option>
+              </select>
+            </div>
+            <textarea id="is-pay" rows="2" oninput="invPreview()" placeholder="How to pay you (e.g. Make checks payable to..., or ACH details)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">${escapeHtml(s.payment_instructions || '')}</textarea>
+            <input id="is-footer" value="${escapeHtml(s.footer ?? 'Thank you for your business!')}" oninput="invPreview()" placeholder="Bottom line (e.g. Thank you for your business!)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+            <div class="grid grid-cols-3 gap-2 text-xs font-bold text-slate-700">
+              <label>Pay due (days)<input id="is-terms" type="number" min="0" value="${escapeHtml(s.terms ?? 30)}" oninput="invPreview()" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
+              <label>Sales tax %<input id="is-tax" type="number" min="0" step="0.01" value="${escapeHtml(s.tax_rate ?? 0)}" oninput="invPreview()" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
+              <label>First invoice #<input id="is-start" type="number" min="1" value="${escapeHtml(s.start_number ?? 1001)}" oninput="invPreview()" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
+            </div>
           </div>
-          <textarea id="is-pay" rows="2" placeholder="How to pay you (e.g. Make checks payable to..., or ACH details)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">${escapeHtml(s.payment_instructions || '')}</textarea>
-          <div class="grid grid-cols-3 gap-2 text-xs font-bold text-slate-700">
-            <label>Payment due (days)<input id="is-terms" type="number" min="0" value="${escapeHtml(s.terms ?? 30)}" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
-            <label>Sales tax %<input id="is-tax" type="number" min="0" step="0.01" value="${escapeHtml(s.tax_rate ?? 0)}" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
-            <label>First invoice #<input id="is-start" type="number" min="1" value="${escapeHtml(s.start_number ?? 1001)}" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
+          <div>
+            <div class="text-[11px] font-extrabold uppercase text-slate-600 mb-1">Preview</div>
+            <iframe id="is-preview" title="Invoice preview" class="w-full h-[30rem] rounded-xl border border-slate-300 bg-white"></iframe>
           </div>
-          <button type="button" onclick="saveInvoiceSettings()" class="bg-haul-navy text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Save</button>
         </div>`;
     }
-    async function saveInvoiceSettings() {
-      const v = k => document.getElementById(k).value.trim();
-      const next = {
-        ...settings(),
+    let draftLogo; // undefined = unchanged, '' = removed, data URL = new
+    let draftColor;
+    function collectBusiness() {
+      const v = k => document.getElementById(k)?.value.trim() ?? '';
+      const s = settings();
+      return {
+        ...s,
         business_name: v('is-name'),
         address: v('is-address'),
         phone: v('is-phone'),
         email: v('is-email'),
         payment_instructions: v('is-pay'),
+        footer: v('is-footer'),
+        style: v('is-style') || 'classic',
+        color: draftColor || s.color || '#0f2a4a',
+        logo: draftLogo === undefined ? s.logo || '' : draftLogo,
         terms: Math.max(0, Number(v('is-terms')) || 0),
         tax_rate: Math.max(0, Number(v('is-tax')) || 0),
         start_number: Math.max(1, Number(v('is-start')) || 1001)
       };
-      const { error } = await supabase.from('companies').update({ invoice_settings: next }).eq('id', appState.companyId);
-      if (error) return showToast(error.message, 'error');
-      appState.invoiceSettings = next;
-      showToast('Saved.', 'success');
     }
+    // Sample invoice so they can see their design right away
+    function sampleInvoice(s) {
+      const today = todayLocalIso();
+      return {
+        number: s.start_number || 1001,
+        issueDate: today,
+        dueDate: addDays(today, s.terms ?? 30),
+        status: 'sent',
+        billTo: { name: 'Sample Customer Farm', address: '123 Country Rd\nYour Town, ST 00000', email: 'farm@example.com' },
+        taxRate: Number(s.tax_rate) || 0,
+        notes: s.payment_instructions || '',
+        lines: [
+          { description: 'Dec 10 · Move #24581 · Sample Farm → Packing Plant · 170 hd · 68 mi', qty: 1, rate: 312.5 },
+          { description: 'Dec 11 · Move #24602 · Sample Farm → Packing Plant · 165 hd · 68 mi', qty: 1, rate: 312.5 },
+          { description: 'Fuel surcharge', qty: 2, rate: 18 }
+        ]
+      };
+    }
+    function invPreview() {
+      const frame = document.getElementById('is-preview');
+      if (!frame) return;
+      const s = collectBusiness();
+      frame.srcdoc = invoiceHtml(sampleInvoice(s), s, false);
+    }
+    function invPickColor(c) {
+      draftColor = c;
+      document.querySelectorAll('#is-colors [data-c]').forEach(b => {
+        const on = b.dataset.c === c;
+        b.classList.toggle('border-amber-400', on);
+        b.classList.toggle('ring-2', on);
+        b.classList.toggle('ring-amber-300', on);
+        b.classList.toggle('border-white', !on);
+      });
+      const picker = document.getElementById('is-color');
+      if (picker && /^#[0-9a-f]{6}$/i.test(c)) picker.value = c;
+      invPreview();
+    }
+    // Shrinks a logo to at most 600 x 240 so it stays small and prints sharp
+    async function invLogoPicked(file) {
+      if (!file) return;
+      if (file.size > 8 * 1024 * 1024) return showToast('That picture is too big. Use one under 8 MB.', 'error');
+      try {
+        const url = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.onerror = rej;
+          r.readAsDataURL(file);
+        });
+        const img = await new Promise((res, rej) => {
+          const i = new Image();
+          i.onload = () => res(i);
+          i.onerror = rej;
+          i.src = url;
+        });
+        const scale = Math.min(1, 600 / (img.naturalWidth || 600), 240 / (img.naturalHeight || 240));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round((img.naturalWidth || 600) * scale));
+        c.height = Math.max(1, Math.round((img.naturalHeight || 240) * scale));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        let out = c.toDataURL('image/png');
+        if (out.length > 250000) out = c.toDataURL('image/jpeg', 0.85);
+        draftLogo = out;
+        const box = document.getElementById('is-logo-box');
+        if (box) box.innerHTML = `<img src="${out}" alt="Logo" class="max-w-full max-h-full object-contain" />`;
+        invPreview();
+        showToast('Logo added. Tap Save to keep it.', 'success');
+      } catch (e) {
+        showToast("Couldn't read that picture. Try a PNG or JPG.", 'error');
+      }
+    }
+    function invLogoRemove() {
+      draftLogo = '';
+      const box = document.getElementById('is-logo-box');
+      if (box) box.innerHTML = '<span class="text-[11px] font-bold text-slate-400">No logo</span>';
+      invPreview();
+    }
+    async function saveBusiness() {
+      const next = collectBusiness();
+      const { error } = await supabase.from('companies').update({ invoice_settings: next }).eq('id', appState.companyId);
+      if (error) {
+        showToast(error.message, 'error');
+        return false;
+      }
+      appState.invoiceSettings = next;
+      draftLogo = undefined;
+      draftColor = undefined;
+      return true;
+    }
+    function renderSettings() {
+      draftLogo = undefined;
+      draftColor = undefined;
+      document.getElementById('inv-body').innerHTML = `
+        <p class="text-xs text-slate-600 mb-2">Your details, logo and colors print on every invoice. The preview updates as you type.</p>
+        ${businessFormHtml()}
+        <button type="button" onclick="saveInvoiceSettings()" class="mt-3 bg-haul-navy text-white font-extrabold px-6 py-2.5 rounded-xl text-sm cursor-pointer">Save</button>`;
+      invPreview();
+    }
+    async function saveInvoiceSettings() {
+      if (await saveBusiness()) {
+        showToast('Saved.', 'success');
+        renderSettings();
+      }
+    }
+    // Lets the first-time setup show the same form
+    window.__invDesign = {
+      async mount(el) {
+        const { data } = await supabase.from('companies').select('invoice_settings').eq('id', appState.companyId).maybeSingle();
+        appState.invoiceSettings = data?.invoice_settings || {};
+        draftLogo = undefined;
+        draftColor = undefined;
+        el.innerHTML = businessFormHtml();
+        invPreview();
+      },
+      save: saveBusiness
+    };
 
     // ---------------- Make / edit an invoice ----------------
     function loadLine(l) {
@@ -9249,41 +9442,55 @@
     }
 
     // Printable invoice (opens in its own window: print or Save as PDF)
-    function invoiceHtml() {
-      const e = editing;
-      const s = settings();
-      const t = totals();
+    function invoiceHtml(e = editing, s = settings(), autoPrint = true) {
+      const subtotal = round2(e.lines.reduce((sum, x) => sum + round2(x.qty * x.rate), 0));
+      const tax = round2((subtotal * (Number(e.taxRate) || 0)) / 100);
+      const t = { subtotal, tax, total: round2(subtotal + tax) };
       const st = statusOf({ status: e.status, due_date: e.dueDate });
       const esc = escapeHtml;
       const br = x => esc(x || '').replace(/\n/g, '<br>');
-      return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Invoice ${esc(e.number)} - ${esc(s.business_name || appState.companyName || '')}</title>
+      const style = s.style === 'bold' || s.style === 'simple' ? s.style : 'classic';
+      const color = style === 'simple' ? '#111827' : /^#[0-9a-f]{6}$/i.test(s.color || '') ? s.color : '#0f2a4a';
+      const logo = /^data:image\//.test(s.logo || '') ? `<img src="${s.logo}" alt="" style="max-height:70px;max-width:220px;display:block;margin-bottom:8px">` : '';
+      const biz = esc(s.business_name || appState.companyName || '');
+      const head =
+        style === 'bold'
+          ? `<div style="background:${color};color:#fff;padding:22px 26px;border-radius:10px;display:flex;justify-content:space-between;gap:20px;align-items:center">
+              <div>${logo ? `<div style="background:#fff;display:inline-block;padding:6px 8px;border-radius:6px">${logo.replace('margin-bottom:8px', 'margin:0')}</div>` : ''}<div style="font-weight:800;font-size:17px;margin-top:${logo ? 8 : 0}px">${biz}</div><div style="opacity:.85">${br(s.address)}</div><div style="opacity:.85">${esc([s.phone, s.email].filter(Boolean).join(' • '))}</div></div>
+              <div style="text-align:right"><div style="font-size:30px;font-weight:900;letter-spacing:.05em">INVOICE</div><div><b>#${esc(e.number)}</b></div><div style="opacity:.85">Date: ${esc(fmtDate(e.issueDate))}</div>${e.dueDate ? `<div style="opacity:.85">Due: ${esc(fmtDate(e.dueDate))}</div>` : ''}</div>
+            </div>`
+          : `<div class="top">
+              <div>${logo}<div class="biz">${biz}</div><div class="muted">${br(s.address)}</div><div class="muted">${esc([s.phone, s.email].filter(Boolean).join(' • '))}</div></div>
+              <div style="text-align:right"><h1>INVOICE</h1><div><b>#${esc(e.number)}</b></div><div class="muted">Date: ${esc(fmtDate(e.issueDate))}</div>${e.dueDate ? `<div class="muted">Due: ${esc(fmtDate(e.dueDate))}</div>` : ''}</div>
+            </div>`;
+      return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Invoice ${esc(e.number)} - ${biz}</title>
         <style>
           body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#0f172a;margin:0;padding:32px;font-size:13px}
           .top{display:flex;justify-content:space-between;gap:24px;align-items:flex-start}
-          h1{font-size:30px;margin:0 0 4px;letter-spacing:.04em;color:#0f2a4a}
+          h1{font-size:30px;margin:0 0 4px;letter-spacing:.04em;color:${color}}
           .muted{color:#64748b}.biz{font-weight:800;font-size:16px}
           .box{margin-top:24px;display:flex;justify-content:space-between;gap:24px}
           table{width:100%;border-collapse:collapse;margin-top:24px}
-          th{text-align:left;background:#0f2a4a;color:#fff;padding:8px;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+          th{text-align:left;${style === 'simple' ? `border-bottom:2px solid ${color};color:${color}` : `background:${color};color:#fff`};padding:8px;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
           td{padding:8px;border-bottom:1px solid #e2e8f0;vertical-align:top}
           .r{text-align:right;white-space:nowrap}
           .tot{margin-left:auto;width:260px;margin-top:12px}.tot div{display:flex;justify-content:space-between;padding:4px 0}
-          .grand{font-size:18px;font-weight:900;border-top:2px solid #0f2a4a;padding-top:6px!important}
+          .grand{font-size:18px;font-weight:900;border-top:2px solid ${color};padding-top:6px!important;color:${color}}
           .notes{margin-top:28px;white-space:normal}
+          .foot{margin-top:36px;text-align:center;color:${color};font-weight:700}
           .stamp{display:inline-block;border:3px solid #047857;color:#047857;font-weight:900;font-size:22px;padding:4px 14px;transform:rotate(-6deg);border-radius:6px}
           @media print{body{padding:0}}
         </style></head><body>
-        <div class="top">
-          <div><div class="biz">${esc(s.business_name || appState.companyName || '')}</div><div class="muted">${br(s.address)}</div><div class="muted">${esc([s.phone, s.email].filter(Boolean).join(' • '))}</div></div>
-          <div style="text-align:right"><h1>INVOICE</h1><div><b>#${esc(e.number)}</b></div><div class="muted">Date: ${esc(fmtDate(e.issueDate))}</div>${e.dueDate ? `<div class="muted">Due: ${esc(fmtDate(e.dueDate))}</div>` : ''}${st === 'paid' ? '<div style="margin-top:8px"><span class="stamp">PAID</span></div>' : ''}</div>
-        </div>
+        ${head}
+        ${st === 'paid' ? '<div style="text-align:right;margin-top:10px"><span class="stamp">PAID</span></div>' : ''}
         <div class="box"><div><div class="muted" style="font-size:11px;font-weight:800;text-transform:uppercase">Bill to</div><div style="font-weight:800">${esc(e.billTo?.name || '')}</div><div class="muted">${br(e.billTo?.address)}</div><div class="muted">${esc([e.billTo?.phone, e.billTo?.email].filter(Boolean).join(' • '))}</div></div></div>
         <table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>
           ${e.lines.map(x => `<tr><td>${esc(x.description)}</td><td class="r">${esc(x.qty)}</td><td class="r">${money(x.rate)}</td><td class="r">${money(round2(x.qty * x.rate))}</td></tr>`).join('')}
         </tbody></table>
         <div class="tot"><div><span class="muted">Subtotal</span><span>${money(t.subtotal)}</span></div>${t.tax ? `<div><span class="muted">Tax (${esc(e.taxRate)}%)</span><span>${money(t.tax)}</span></div>` : ''}<div class="grand"><span>Total${st === 'paid' ? ' (paid)' : ' due'}</span><span>${money(t.total)}</span></div></div>
         ${e.notes ? `<div class="notes"><div class="muted" style="font-size:11px;font-weight:800;text-transform:uppercase">Notes</div>${br(e.notes)}</div>` : ''}
-        <script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script>
+        ${s.footer ? `<div class="foot">${esc(s.footer)}</div>` : ''}
+        ${autoPrint ? '<script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script>' : ''}
       </body></html>`;
     }
     async function invPrint() {
@@ -9321,12 +9528,17 @@
       closeInvoices,
       invTab,
       invFilter,
+      invSearch,
       newInvoice,
       openInvoice,
       renderInvCustomers: renderCustomers,
       saveCustomer,
       deleteCustomer,
       saveInvoiceSettings,
+      invPreview,
+      invPickColor,
+      invLogoPicked,
+      invLogoRemove,
       invRecalc,
       invDateChanged,
       invPickCustomer,
@@ -10420,9 +10632,9 @@
         refreshBilling().then(() => handleBillingReturn());
         refreshWashbaySuggestions();
         // A new company picks its plants and wash bays the first time the owner opens the board
-        if (appState.companySetupDone === false && appState.memberRole === 'owner' && !setupPromptShown) {
+        if (appState.memberRole === 'owner' && !setupPromptShown && !window.__modMath.COMPANY_SETUP.features?.onboarded) {
           setupPromptShown = true;
-          openCompanySetup();
+          openOnboarding();
         }
       } else if (viewName === 'driver') {
         document.getElementById('driver-portal-view').classList.remove('hidden');
@@ -12288,6 +12500,161 @@
     }
 
 
+
+    // ---------------------------------------------------------------------------
+    // First-time setup for a new company: company & size -> plants and wash bays ->
+    // invoice look (logo, colors) -> drivers -> the board. Can be run again from Settings.
+    // ---------------------------------------------------------------------------
+    const OB_STEPS = ['Your company', 'Plants & wash bays', 'Your invoices', 'Your drivers'];
+    let obStep = 0;
+    let obActive = false;
+    let obAdvancing = false;
+    function openOnboarding(start = 0) {
+      if (!requireDispatcher()) return;
+      obActive = true;
+      obGo(start);
+      document.getElementById('onboarding-modal').classList.remove('hidden');
+    }
+    function obGo(step) {
+      obStep = step;
+      document.getElementById('ob-steps').innerHTML = OB_STEPS.map(
+        (t, i) => `<div class="flex-1"><div class="h-1.5 rounded-full ${i <= step ? 'bg-haul-amber' : 'bg-white/20'}"></div><div class="text-[10px] font-bold mt-1 ${i === step ? 'text-white' : 'text-white/60'} hidden sm:block">${i + 1}. ${t}</div></div>`
+      ).join('');
+      document.getElementById('ob-title').textContent = step === 0 ? "Let's set up your company" : OB_STEPS[step];
+      document.getElementById('ob-back').classList.toggle('invisible', step === 0);
+      document.getElementById('ob-next').textContent = step === OB_STEPS.length - 1 ? 'Finish: go to my board' : 'Next';
+      const body = document.getElementById('ob-body');
+      const M = window.__modMath;
+      if (step === 0) {
+        const f = M.COMPANY_SETUP.features || {};
+        const tz = M.companyTimeZone() || Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const size = f.size || '';
+        body.innerHTML = `
+          <div class="max-w-xl space-y-4">
+            <p class="text-sm text-slate-600">A few quick questions so the app fits how you work. You can change any of this later in Settings.</p>
+            <label class="block"><span class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Company name</span>
+              <input id="ob-name" value="${escapeHtml(appState.companyName || '')}" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold" /></label>
+            <div><span class="block text-xs font-extrabold uppercase text-slate-600 mb-1">How many trucks do you run?</span>
+              <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5" id="ob-size">
+                ${['1', '2-5', '6-20', '21-50', '51-200', '200+'].map(v => `<button type="button" data-v="${v}" onclick="obPick('ob-size', this.dataset.v)" class="ob-opt rounded-xl border-2 py-2.5 text-sm font-extrabold cursor-pointer ${size === v ? 'border-haul-navy bg-slate-100' : 'border-slate-200'}">${v}</button>`).join('')}
+              </div></div>
+            <div><span class="block text-xs font-extrabold uppercase text-slate-600 mb-1">What do you haul?</span>
+              <div class="grid grid-cols-3 gap-1.5" id="ob-haul">
+                ${[['hogs', 'Hogs'], ['cattle', 'Cattle'], ['both', 'Both']].map(([v, l]) => `<button type="button" data-v="${v}" onclick="obPick('ob-haul', this.dataset.v)" class="ob-opt rounded-xl border-2 py-2.5 text-sm font-extrabold cursor-pointer ${(f.livestock || 'hogs') === v ? 'border-haul-navy bg-slate-100' : 'border-slate-200'}">${l}</button>`).join('')}
+              </div></div>
+            <div><span class="block text-xs font-extrabold uppercase text-slate-600 mb-1">How do loads pay you?</span>
+              <div class="grid grid-cols-2 gap-1.5" id="ob-paymode">
+                ${[['mile', 'By the mile'], ['load', 'Flat per load']].map(([v, l]) => `<button type="button" data-v="${v}" onclick="obPick('ob-paymode', this.dataset.v)" class="ob-opt rounded-xl border-2 py-2.5 text-sm font-extrabold cursor-pointer ${(appState.payMode || 'mile') === v ? 'border-haul-navy bg-slate-100' : 'border-slate-200'}">${l}</button>`).join('')}
+              </div>
+              <p class="text-[11px] text-slate-500 mt-1">You can set your exact rates, and pay for single farms, in Settings.</p></div>
+            <label class="block"><span class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Your time zone</span>
+              <select id="ob-tz" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-bold">${M.TIME_ZONES.map(([v, l]) => `<option value="${v}" ${v === tz ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          </div>`;
+      } else if (step === 2) {
+        body.innerHTML = '<p class="text-xs text-slate-600 mb-2">This is how your invoices will look. Add your logo, pick a color, and fill in your details. The preview updates as you type.</p><div id="ob-invoice"></div>';
+        window.__invDesign?.mount(document.getElementById('ob-invoice'));
+      } else if (step === 3) {
+        body.innerHTML = `
+          <div class="max-w-xl space-y-3">
+            <p class="text-sm text-slate-600">Type your drivers, one per line. A phone number after a comma is optional. You'll send each one a phone invite link from <b>Drivers &amp; Availability</b>, and set their days off, pay and where they start from there.</p>
+            <textarea id="ob-drivers" rows="8" placeholder="John Miller, 717-555-0101&#10;Sam Weaver&#10;Mike Hoover, 717-555-0144" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold"></textarea>
+            ${appState.drivers.length ? `<p class="text-[11px] text-slate-500">Already on your roster: ${appState.drivers.map(d => escapeHtml(d.name)).join(', ')}</p>` : ''}
+          </div>`;
+      }
+    }
+    function obPick(groupId, value) {
+      document.querySelectorAll(`#${groupId} .ob-opt`).forEach(b => {
+        const on = b.dataset.v === value;
+        b.classList.toggle('border-haul-navy', on);
+        b.classList.toggle('bg-slate-100', on);
+        b.classList.toggle('border-slate-200', !on);
+      });
+      document.getElementById(groupId).dataset.value = value;
+    }
+    const obValue = (groupId, fallback) =>
+      document.getElementById(groupId)?.dataset.value || document.querySelector(`#${groupId} .ob-opt.border-haul-navy`)?.dataset.v || fallback;
+
+    async function onboardingNext() {
+      const btn = document.getElementById('ob-next');
+      btn.disabled = true;
+      try {
+        if (obStep === 0) {
+          const name = val('ob-name').trim();
+          if (!name) return showToast('Enter your company name.', 'error');
+          const size = obValue('ob-size', '');
+          if (!size) return showToast('Pick how many trucks you run.', 'error');
+          const M = window.__modMath;
+          const features = { ...(M.COMPANY_SETUP.features || {}), size, livestock: obValue('ob-haul', 'hogs') };
+          const { error } = await supabase.from('companies').update({ name, features, time_zone: val('ob-tz') || null, pay_mode: obValue('ob-paymode', 'mile') }).eq('id', appState.companyId);
+          if (error) return showToast(friendlyError(error, 'Could not save.'), 'error');
+          appState.companyName = name;
+          appState.payMode = obValue('ob-paymode', 'mile');
+          await fetchTenantDataFromSupabase();
+          // Step 2 uses the Plants & Wash Bays window; closing it comes back here
+          document.getElementById('onboarding-modal').classList.add('hidden');
+          obStep = 1;
+          openCompanySetup();
+          return;
+        }
+        if (obStep === 2) {
+          if (!(await window.__invDesign.save())) return;
+          obGo(3);
+          return;
+        }
+        if (obStep === 3) {
+          const lines = val('ob-drivers').split('\n').map(l => l.trim()).filter(Boolean);
+          const have = new Set(appState.drivers.map(d => d.name.toLowerCase()));
+          const added = lines
+            .map(l => {
+              const [n, ...rest] = l.split(',');
+              return { name: n.trim(), phone: rest.join(',').trim() };
+            })
+            .filter(d => d.name && !have.has(d.name.toLowerCase()))
+            .map(d => ({ id: newId('drv'), companyId: appState.companyId, name: d.name, phone: d.phone, email: '', daysOff: [], avoidNight: false, cutoffTime: '', payType: 'hidden', payValue: 0 }));
+          if (added.length) {
+            appState.drivers.push(...added);
+            if (!(await saveDrivers(added))) return;
+          }
+          await onboardingFinish(added.length);
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    }
+    function onboardingBack() {
+      if (obStep === 2) {
+        document.getElementById('onboarding-modal').classList.add('hidden');
+        obStep = 1;
+        openCompanySetup();
+      } else if (obStep > 0) obGo(obStep - 1);
+    }
+    // Called when the Plants & Wash Bays window closes during setup
+    function onboardingAfterPlaces() {
+      if (!obActive || obStep !== 1) return;
+      obGo(2);
+      document.getElementById('onboarding-modal').classList.remove('hidden');
+    }
+    async function markOnboarded() {
+      const features = { ...(window.__modMath.COMPANY_SETUP.features || {}), onboarded: true };
+      await supabase.from('companies').update({ features, setup_done: true }).eq('id', appState.companyId);
+      window.__modMath.COMPANY_SETUP.features = features;
+      appState.companySetupDone = true;
+    }
+    async function onboardingFinish(driversAdded) {
+      await markOnboarded();
+      obActive = false;
+      document.getElementById('onboarding-modal').classList.add('hidden');
+      await fetchTenantDataFromSupabase();
+      renderDispatcherDashboard();
+      showToast(driversAdded ? `You're all set! ${driversAdded} driver${driversAdded === 1 ? '' : 's'} added. Send them invite links from Drivers & Availability.` : "You're all set! Upload your first loads to get started.", 'success');
+    }
+    async function onboardingSkip() {
+      if (!window.confirm('Skip setup for now? You can run it again any time from Settings.')) return;
+      await markOnboarded();
+      obActive = false;
+      document.getElementById('onboarding-modal').classList.add('hidden');
+    }
+
     // ---------------------------------------------------------------------------
     // Plants & Wash Bays: a company types its hauling area, the app finds packing
     // plants, sale barns and livestock wash bays near it (Google Places), and they
@@ -12323,6 +12690,7 @@
     }
     function closeCompanySetup() {
       document.getElementById('company-setup-modal').classList.add('hidden');
+      onboardingAfterPlaces();
     }
 
     function renderSetupLists() {
@@ -13062,6 +13430,11 @@
       closeDeleteCompanyModal,
       openCompanySetup,
       closeCompanySetup,
+      openOnboarding,
+      onboardingNext,
+      onboardingBack,
+      onboardingSkip,
+      obPick,
       copyDispatcherInviteLink,
       startBillingCheckout,
       openWashbaySuggest,
