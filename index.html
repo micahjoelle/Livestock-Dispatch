@@ -7995,7 +7995,7 @@
 
       if (!membership) {
         showToast("This account isn't linked to a company yet. Open the invite link from your dispatcher (or paste its invite code) and sign in again.", 'error');
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' }); // this device only: others sharing the login stay signed in
         clearTenant();
         await updateSupabaseAuthUI();
         return false;
@@ -8020,7 +8020,7 @@
       }
       if (!driver) {
         showToast('Your driver profile is no longer on the roster. Contact your dispatcher.', 'error');
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' }); // this device only: others sharing the login stay signed in
         clearTenant();
         await updateSupabaseAuthUI();
         return false;
@@ -8364,7 +8364,7 @@
 
     async function signOutSupabaseCompany() {
       forgetDispatcherUnlock();
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: 'local' }); // this device only: others sharing the login stay signed in
       clearTenant();
       uiState.session = { role: null, driverId: null };
       await updateSupabaseAuthUI();
@@ -8767,7 +8767,7 @@
       undoStack.length = 0;
       updateUndoButton();
       if (uiState.session.role === 'driver' && !uiState.session.asAdmin) {
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' }); // this device only: others sharing the login stay signed in
         clearTenant();
       }
       forgetAdminDriverMode();
@@ -9057,7 +9057,7 @@
         }
         showToast('You need to agree to the Terms of Use to use the app. You have been signed out.', 'error');
         forgetDispatcherUnlock();
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' }); // this device only: others sharing the login stay signed in
         clearTenant();
         uiState.session = { role: null, driverId: null };
         switchActiveView('login');
