@@ -2505,6 +2505,7 @@
       if (load.outsideDriver !== undefined) row.outside_driver = String(load.outsideDriver || '').trim() || null;
       if (load.outsideDriverPhone !== undefined) row.outside_driver_phone = String(load.outsideDriverPhone || '').trim() || null;
       if (load.dropoffDate !== undefined) row.dropoff_date = load.dropoffDate && load.dropoffDate > (load.date || '') ? load.dropoffDate : null;
+      if (load.entrySource !== undefined) row.entry_source = load.entrySource === 'bulk' || load.entrySource === 'manual' ? load.entrySource : null;
       if (load.headCount !== undefined) row.head_count = Number(load.headCount) > 0 ? Math.round(Number(load.headCount)) : null;
       if (load.avgWeightLbs !== undefined) row.avg_weight_lbs = Number(load.avgWeightLbs) > 0 ? Math.round(Number(load.avgWeightLbs)) : null;
       return row;
@@ -2585,6 +2586,7 @@
         outsideDriverPhone: row.outside_driver_phone === undefined ? undefined : row.outside_driver_phone || null,
         dropoffDate: row.dropoff_date === undefined ? undefined : row.dropoff_date || null, // later drop-off day, if any
         headCount: row.head_count === undefined ? undefined : row.head_count ?? null,
+        entrySource: row.entry_source === undefined ? undefined : row.entry_source || null,
         avgWeightLbs: row.avg_weight_lbs === undefined ? undefined : row.avg_weight_lbs ?? null,
         standingNote: row.standing_note || '' // only filled in for the driver's own portal
       };
@@ -5646,6 +5648,7 @@
             miles,
             customPay: null,
             pay: calculateLoadPay(miles, farmName, null, dropOff.destination, Boolean(normalizeSplitKey(raw.splitTag))),
+            entrySource: 'bulk', // came from an uploaded sheet: usually billed to the plant
             rawClipping: String(raw.rawClipping || '').trim(),
             published: false,
             completed: false,
@@ -8858,8 +8861,18 @@
     function billableLoads() {
       const onThis = new Set((editing?.lines || []).map(x => x.load_id).filter(Boolean));
       return appState.loads
-        .filter(l => (l.completed || l.paidAt) && !billedLoadIds.has(l.id) && !onThis.has(l.id))
+        .filter(l => (l.completed || l.paidAt) && (!billedLoadIds.has(l.id) || editing?.ownLoadIds?.has(l.id)) && !onThis.has(l.id))
         .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    }
+    // Bulk-uploaded loads usually bill to the plant; hand-typed loads to the farmer.
+    // A customer whose saved names match the load wins over that.
+    function defaultBillTo(l) {
+      const viaCustomer = customers.find(c => matchesCustomer(l, c));
+      if (viaCustomer) return { key: `c:${viaCustomer.id}`, name: viaCustomer.name, kind: viaCustomer.kind, customerId: viaCustomer.id };
+      const bulk = l.entrySource ? l.entrySource === 'bulk' : Boolean(l.rawClipping);
+      const name = String((bulk ? l.destination : l.pickupFarm) || '').trim() || (bulk ? 'Unknown plant' : 'Unknown farm');
+      const kind = bulk ? 'plant' : 'farmer';
+      return { key: `${kind}:${plain(name)}`, name, kind, customerId: null };
     }
     function matchesCustomer(l, c) {
       if (!c) return false;
@@ -8868,12 +8881,75 @@
       return names.some(n => target === n || ` ${target} `.includes(` ${n} `));
     }
 
-    async function newInvoice() {
+    // Step 1 of a new invoice: pick who to bill. Each plant / farmer with delivered,
+    // unbilled loads is listed with how many loads and how much; one tap fills the invoice.
+    function newInvoice() {
+      editing = null;
+      const groups = new Map();
+      billableLoads().forEach(l => {
+        const b = defaultBillTo(l);
+        const g = groups.get(b.key) || { ...b, loads: [], total: 0 };
+        g.loads.push(l);
+        g.total += Number(effectiveLoadPay(l, appState.loads)) || 0;
+        groups.set(b.key, g);
+      });
+      const list = [...groups.values()].sort((a, b) => b.total - a.total);
+      pickGroups = list;
+      const row = (g, i) => `<button type="button" data-i="${i}" onclick="invStartFromGroup(this.dataset.i)" class="w-full text-left flex items-center justify-between gap-2 rounded-xl border border-slate-200 hover:bg-slate-50 px-3 py-2.5 cursor-pointer">
+          <span class="min-w-0"><span class="block font-extrabold text-slate-900 truncate">${escapeHtml(g.name)}</span>
+          <span class="block text-[11px] text-slate-500">${g.kind === 'plant' ? 'Plant' : g.kind === 'farmer' ? 'Farmer' : 'Customer'} &bull; ${g.loads.length} load${g.loads.length === 1 ? '' : 's'} not billed</span></span>
+          <span class="font-black text-slate-900 shrink-0">${money(g.total)}</span>
+        </button>`;
+      document.getElementById('inv-body').innerHTML = `
+        <button type="button" onclick="invTab('list')" class="text-sm font-bold text-haul-navy hover:underline cursor-pointer mb-3">&larr; All invoices</button>
+        <div class="font-extrabold text-slate-900 text-lg mb-1">Who are you billing?</div>
+        <p class="text-xs text-slate-500 mb-3">Uploaded loads are listed under their plant; loads you typed in are listed under the farm. You can add or remove loads on the next screen.</p>
+        <div class="space-y-1.5">${list.length ? list.map(row).join('') : '<p class="text-slate-500 font-semibold py-4 text-center">No delivered loads waiting to be billed.</p>'}</div>
+        <div class="flex flex-wrap gap-2 mt-4">
+          ${customers.length ? `<select id="inv-start-customer" class="flex-1 min-w-[12rem] rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"><option value="">Or pick a customer...</option>${customers.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('')}</select><button type="button" onclick="invStartBlank(document.getElementById('inv-start-customer').value)" class="bg-slate-800 text-white font-extrabold text-sm px-4 py-2 rounded-xl cursor-pointer">Start</button>` : ''}
+          <button type="button" onclick="invStartBlank('')" class="bg-white border border-slate-300 text-slate-800 font-extrabold text-sm px-4 py-2 rounded-xl cursor-pointer">Blank invoice</button>
+        </div>`;
+    }
+    let pickGroups = [];
+    async function startEditing(customer, loads) {
       const { data: number, error } = await supabase.rpc('next_invoice_number');
       if (error) return showToast(error.message, 'error');
       const today = todayLocalIso();
-      editing = { id: null, number, customerId: '', billTo: {}, issueDate: today, dueDate: addDays(today, settings().terms), status: 'draft', notes: settings().payment_instructions || '', taxRate: Number(settings().tax_rate) || 0, lines: [] };
+      const terms = customer?.terms_days ?? settings().terms;
+      editing = {
+        id: null,
+        number,
+        customerId: customer?.id || '',
+        billTo: customer ? { name: customer.name, address: customer.address || '', email: customer.email || '', phone: customer.phone || '' } : {},
+        issueDate: today,
+        dueDate: addDays(today, terms),
+        status: 'draft',
+        notes: settings().payment_instructions || '',
+        taxRate: Number(settings().tax_rate) || 0,
+        lines: [...loads].sort((a, b) => (a.date || '').localeCompare(b.date || '')).map(loadLine),
+        showPicker: false
+      };
       renderEditor();
+    }
+    // Uses a saved customer, or makes one for this plant / farm (contact info can be added later)
+    async function invStartFromGroup(i) {
+      const g = pickGroups[Number(i)];
+      if (!g) return;
+      let customer = g.customerId ? customers.find(c => c.id === g.customerId) : customers.find(c => plain(c.name) === plain(g.name));
+      if (!customer) {
+        const { data, error } = await supabase
+          .from('customers')
+          .insert({ company_id: appState.companyId, name: g.name, kind: g.kind, terms_days: settings().terms })
+          .select('*')
+          .single();
+        if (error) return showToast(error.message, 'error');
+        customers.push(data);
+        customer = data;
+      }
+      await startEditing(customer, g.loads);
+    }
+    async function invStartBlank(customerId) {
+      await startEditing(customers.find(c => c.id === customerId) || null, []);
     }
     async function openInvoice(id) {
       const inv = invoices.find(i => i.id === id);
@@ -8892,7 +8968,10 @@
         taxRate: Number(inv.tax_rate) || 0,
         lines: (lines || []).map(x => ({ load_id: x.load_id, description: x.description, qty: Number(x.qty), rate: Number(x.rate), amount: Number(x.amount) })),
         paidAt: inv.paid_at,
-        locked: inv.status === 'paid' || inv.status === 'void'
+        locked: inv.status === 'paid' || inv.status === 'void',
+        showPicker: false,
+        // Loads saved on this invoice: removing one lets you add it back before saving
+        ownLoadIds: new Set((lines || []).map(x => x.load_id).filter(Boolean))
       };
       renderEditor();
     }
@@ -8912,7 +8991,7 @@
       const candidates = e.locked ? [] : billableLoads();
       const suggested = candidates.filter(l => matchesCustomer(l, cust));
       const rest = candidates.filter(l => !matchesCustomer(l, cust));
-      const loadRow = l => `<label class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-xs cursor-pointer">
+      const loadRow = l => `<label class="flex items-center gap-2 px-2 py-2 rounded-lg hover:bg-slate-50 text-xs cursor-pointer">
           <input type="checkbox" class="inv-load-pick" value="${escapeHtml(l.id)}" />
           <span class="flex-1 min-w-0 truncate">${escapeHtml(loadLine(l).description)}</span>
           <span class="font-extrabold">${money(effectiveLoadPay(l, appState.loads))}</span>
@@ -8946,7 +9025,7 @@
                   e.lines.length
                     ? e.lines
                         .map(
-                          (x, i) => `<div class="grid grid-cols-[1fr_3.5rem_5.5rem_auto] gap-1.5 items-center">
+                          (x, i) => `<div class="grid grid-cols-[1fr_3.25rem_5.5rem_auto] gap-1.5 items-center border-b border-slate-100 pb-1.5">
                             <input value="${escapeHtml(x.description)}" ${ro} data-i="${i}" data-f="description" onchange="invLineEdit(this)" class="min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-semibold" />
                             <input type="number" step="0.01" value="${escapeHtml(x.qty)}" ${ro} data-i="${i}" data-f="qty" onchange="invLineEdit(this)" title="Quantity" class="rounded-lg border border-slate-300 px-1.5 py-1.5 text-xs font-bold" />
                             <input type="number" step="0.01" value="${escapeHtml(x.rate)}" ${ro} data-i="${i}" data-f="rate" onchange="invLineEdit(this)" title="Price" class="rounded-lg border border-slate-300 px-1.5 py-1.5 text-xs font-bold" />
@@ -8954,13 +9033,22 @@
                           </div>`
                         )
                         .join('')
-                    : '<p class="text-xs text-slate-500">No items yet. Check loads below, or add a line.</p>'
+                    : '<p class="text-xs text-slate-500">No items yet. Tap + Add Loads, or + Add Item for anything else.</p>'
                 }
+                ${e.lines.length ? '<div class="grid grid-cols-[1fr_3.25rem_5.5rem_auto] gap-1.5 text-[10px] font-extrabold uppercase text-slate-400"><span>Description</span><span>Qty</span><span>Price</span><span></span></div>' : ''}
               </div>
-              ${e.locked ? '' : `<button type="button" onclick="invLineAdd()" class="mt-1.5 text-xs font-bold text-haul-navy hover:underline cursor-pointer">+ Add a line (fuel surcharge, wait time, wash...)</button>`}
+              ${
+                e.locked
+                  ? ''
+                  : `<div class="flex flex-wrap gap-2 mt-2">
+                      <button type="button" onclick="invTogglePicker()" class="bg-haul-navy text-white font-extrabold text-xs px-3 py-2 rounded-lg cursor-pointer">${e.showPicker ? 'Hide loads' : '+ Add Loads'}</button>
+                      <button type="button" onclick="invLineAdd()" class="bg-white border border-slate-300 text-slate-800 font-extrabold text-xs px-3 py-2 rounded-lg cursor-pointer">+ Add Item</button>
+                      ${e.lines.length ? `<button type="button" onclick="invClearLines()" class="ml-auto text-xs font-bold text-red-600 hover:underline cursor-pointer">Remove all</button>` : ''}
+                    </div>`
+              }
             </div>
             ${
-              e.locked
+              e.locked || !e.showPicker
                 ? ''
                 : `<div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
                   <div class="flex items-center justify-between mb-1">
@@ -9051,6 +9139,17 @@
       editing.lines.push({ load_id: null, description: '', qty: 1, rate: 0, amount: 0 });
       renderEditor();
     }
+    function invTogglePicker() {
+      pullForm();
+      editing.showPicker = !editing.showPicker;
+      renderEditor();
+    }
+    function invClearLines() {
+      if (!window.confirm('Remove every item from this invoice?')) return;
+      pullForm();
+      editing.lines = [];
+      renderEditor();
+    }
     function invCheckAll(on) {
       document.querySelectorAll('.inv-load-pick').forEach((b, i) => {
         if (i < 500) b.checked = on;
@@ -9066,6 +9165,7 @@
         .filter(Boolean)
         .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
         .forEach(l => editing.lines.push(loadLine(l)));
+      editing.showPicker = false;
       renderEditor();
     }
 
@@ -9234,6 +9334,10 @@
       invLineRemove,
       invLineAdd,
       invCheckAll,
+      invTogglePicker,
+      invClearLines,
+      invStartFromGroup,
+      invStartBlank,
       invAddPicked,
       invSave: () => invSave(false),
       invPrint,
@@ -11650,6 +11754,7 @@
         destinationAddress: val('field-destination-address').trim(),
         livestock: val('field-livestock').trim() || window.__modMath.defaultLivestock(),
         headCount: Number(val('field-head-count')) > 0 ? Math.round(Number(val('field-head-count'))) : null,
+        entrySource: existingLoad?.entrySource || 'manual', // typed in by hand: usually billed to the farmer
         avgWeightLbs: Number(val('field-avg-weight')) > 0 ? Math.round(Number(val('field-avg-weight'))) : null,
         miles,
         customPay,
