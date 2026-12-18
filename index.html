@@ -1826,34 +1826,101 @@
       return hit && Number(hit.min) > 0 ? hit : null;
     }
 
-    // Wash bays used between back-to-back local loads (Pennsylvania plants)
-    export const LOCAL_WASHBAYS = [
-      { name: 'Freeport Rd wash bay (Lebanon)', address: '237 Freeport Rd, Lebanon, PA 17046' },
-      { name: 'School Rd wash bay (Denver)', address: '503 School Rd, Denver, PA 17517' },
-      { name: 'Schaeffer Rd wash bay (Lebanon)', address: '549 Schaeffer Rd, Lebanon, PA 17042' }
-    ];
+    // This company's own wash bays and drop-off plants, loaded from the database after
+    // sign-in (each company picks its own; nothing is built in). The arrays are filled in
+    // place so every module that holds them sees the current company's list.
+    export const LOCAL_WASHBAYS = [];
+    export const COMPANY_PLANTS = [];
+    export const COMPANY_SETUP = { features: {}, homeStates: [], homeArea: '', timeZone: '', setupDone: true };
     export const UNLOAD_MINUTES = 60;
     export const WASH_MINUTES = 60;
-    export const isLocalPlant = address => /\b(?:PA|Pennsylvania)\b/i.test(String(address || ''));
 
-    // A load leaves Pennsylvania when its plant (or its farm) is in another state
-    const US_STATE_CODES =
-      'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
-    const OTHER_STATE_NAMES = /\b(?:Michigan|Maryland|Ohio|New York|New Jersey|Delaware|Virginia|West Virginia|Indiana|Illinois|North Carolina|Iowa)\b/i;
-    function stateOutsidePA(address) {
+    const US_STATES = {
+      AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut',
+      DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa',
+      KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan',
+      MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire',
+      NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio',
+      OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota',
+      TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia',
+      WI: 'Wisconsin', WY: 'Wyoming'
+    };
+    const STATE_NAME_RE = new RegExp(
+      `\\b(${Object.values(US_STATES).sort((a, b) => b.length - a.length).join('|')})\\b`,
+      'gi'
+    );
+    // Two-letter state code an address (or note) is in, '' when none is written.
+    // The last one written wins, since the state comes after the street and town.
+    export function addressState(address) {
       const a = String(address || '');
-      if (!a.trim() || /\b(?:PA|Pennsylvania)\b/i.test(a)) return '';
-      const named = a.match(OTHER_STATE_NAMES);
-      if (named) return named[0];
-      const code = [...a.matchAll(/\b([A-Z]{2})\b/g)].map(m => m[1]).find(c => US_STATE_CODES.includes(c));
-      return code || '';
+      if (!a.trim()) return '';
+      let found = '';
+      let at = -1;
+      for (const m of a.matchAll(/\b([A-Z]{2})\b(?=[\s,.]*(?:\d{5}(?:-\d{4})?)?[\s,.]*(?:USA?|United States)?[\s,.]*$|,)/g)) {
+        if (US_STATES[m[1]] && m.index > at) { found = m[1]; at = m.index; }
+      }
+      for (const m of a.matchAll(STATE_NAME_RE)) {
+        if (m.index > at) {
+          const code = Object.keys(US_STATES).find(k => US_STATES[k].toLowerCase() === m[1].toLowerCase());
+          if (code) { found = code; at = m.index; }
+        }
+      }
+      return found;
+    }
+    export const stateName = code => US_STATES[code] || code || '';
+
+    // Loads this company's places after sign-in (rows from company_places)
+    export function setCompanyPlaces(rows, company = {}) {
+      const list = Array.isArray(rows) ? rows : [];
+      const toPlace = r => ({
+        id: r.id,
+        name: r.name || '',
+        address: r.address || '',
+        aliases: Array.isArray(r.aliases) ? r.aliases : [],
+        state: r.state || addressState(r.address),
+        lat: r.lat ?? null,
+        lng: r.lng ?? null,
+        isDefault: Boolean(r.is_default),
+        sort: Number(r.sort) || 0
+      });
+      const bySort = (a, b) => a.sort - b.sort || a.name.localeCompare(b.name);
+      LOCAL_WASHBAYS.splice(0, LOCAL_WASHBAYS.length, ...list.filter(r => r.kind === 'washbay').map(toPlace).sort(bySort));
+      COMPANY_PLANTS.splice(0, COMPANY_PLANTS.length, ...list.filter(r => r.kind === 'plant').map(toPlace).sort(bySort));
+      COMPANY_SETUP.features = company.features || {};
+      COMPANY_SETUP.homeArea = company.home_area || '';
+      COMPANY_SETUP.timeZone = company.time_zone || '';
+      COMPANY_SETUP.setupDone = company.setup_done !== false;
+      // "Home" states: where the company's wash bays are, or its home area
+      const states = new Set(LOCAL_WASHBAYS.map(w => w.state).filter(Boolean));
+      if (!states.size) {
+        const home = addressState(COMPANY_SETUP.homeArea);
+        if (home) states.add(home);
+      }
+      COMPANY_SETUP.homeStates = [...states];
+    }
+
+    // A plant is "local" when it's in a state where the company has a wash bay,
+    // so the truck washes at the closest of those bays between loads.
+    export const isLocalPlant = address => {
+      if (!LOCAL_WASHBAYS.length) return false;
+      const st = addressState(address);
+      return Boolean(st) && COMPANY_SETUP.homeStates.includes(st);
+    };
+
+    // A load leaves the company's home state(s) when its plant (or its farm) is elsewhere
+    function stateOutsideHome(address) {
+      const a = String(address || '');
+      if (!a.trim() || !COMPANY_SETUP.homeStates.length) return '';
+      const st = addressState(a);
+      if (!st || COMPANY_SETUP.homeStates.includes(st)) return '';
+      return st;
     }
     // '' for an in-state load, otherwise the place it goes, e.g. "Clemens Food Group - Coldwater, MI"
     export function outOfStateLabel(load) {
       // Only real addresses count; a load with no address is never flagged
-      const destState = stateOutsidePA(load.destinationAddress);
+      const destState = stateOutsideHome(load.destinationAddress);
       if (destState) return load.destination || load.destinationAddress;
-      const farmState = stateOutsidePA(load.pickupAddress);
+      const farmState = stateOutsideHome(load.pickupAddress);
       if (farmState) return `${load.pickupFarm || 'pickup'} (${farmState})`;
       return '';
     }
@@ -1937,6 +2004,11 @@
       readRouteCache,
       cachedRoute,
       LOCAL_WASHBAYS,
+      COMPANY_PLANTS,
+      COMPANY_SETUP,
+      setCompanyPlaces,
+      addressState,
+      stateName,
       UNLOAD_MINUTES,
       WASH_MINUTES,
       isLocalPlant,
@@ -2447,8 +2519,8 @@
       const seq = ++fetchSeq;
 
       try {
-        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes, timeOffRes, farmDispNoteRes] = await Promise.all([
-          supabase.from('companies').select('id, name').eq('id', companyId).maybeSingle(),
+        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes, timeOffRes, farmDispNoteRes, placesRes] = await Promise.all([
+          supabase.from('companies').select('id, name, home_area, time_zone, setup_done, features').eq('id', companyId).maybeSingle(),
           // The PIN column is never requested
           supabase
             .from('drivers')
@@ -2492,7 +2564,9 @@
             .gte('day', new Date(Date.now() - 1000 * 60 * 60 * 24 * 14).toISOString().slice(0, 10)),
           isStaff()
             ? supabase.from('farm_dispatch_notes').select('farm_key, farm_name, note').eq('company_id', companyId)
-            : Promise.resolve({ data: null, error: null })
+            : Promise.resolve({ data: null, error: null }),
+          // This company's own drop-off plants and wash bays
+          supabase.from('company_places').select('*').eq('company_id', companyId)
         ]);
 
         if (compRes.error) throw compRes.error;
@@ -2505,6 +2579,10 @@
         if (compRes.data) {
           appState.companyName = compRes.data.name || appState.companyName;
           updateCompanyBadgeUI();
+        }
+        if (placesRes && !placesRes.error) {
+          window.__modMath.setCompanyPlaces(placesRes.data || [], compRes.data || {});
+          appState.companySetupDone = compRes.data?.setup_done !== false;
         }
         const paySet = Array.isArray(paySetRes?.data) ? paySetRes.data[0] : paySetRes?.data;
         if (paySet) {
@@ -3193,7 +3271,7 @@
 
     // Time a truck needs between delivering one load and picking up the next:
     // 1 hr unloading + drive from the plant to a wash bay + 1 hr washing + drive
-    // from the wash bay to the next farm. Local (PA) plants use the closest of the
+    // from the wash bay to the next farm. Local plants (in a state with one of the company's wash bays) use the closest of the
     // Denver / Fredericksburg / Myerstown wash bays, using Google Maps drive times.
     export function turnaroundNeeded(prev, next) {
       const plant = String(prev.destinationAddress || prev.destination || '').trim();
@@ -3582,6 +3660,8 @@
       readRouteCache,
       ROUTE_CACHE_KEY,
       LOCAL_WASHBAYS,
+      COMPANY_PLANTS,
+      COMPANY_SETUP,
       isLocalPlant
     } = window.__modMath;
     const { appState, OVERFLOW, isStaff, calculateLoadPay, saveLoads, normalizeFarmKey } = window.__modStore;
@@ -4014,39 +4094,48 @@
     // ---------------------------------------------------------------------------
     // Google Maps driving miles (Routes API) from the pickup farm to the plant
     // ---------------------------------------------------------------------------
-    const CLEMENS_PLANTS = {
-      hatfield: { name: 'Clemens Food Group', address: '2700 Clemens Rd, Hatfield, PA 19440' },
-      coldwater: { name: 'Clemens Food Group - Coldwater, MI', address: '572 Newton Rd, Coldwater, MI 49036' }
-    };
-    // Other plants you haul to, matched by name so the address (and miles) fill in
-    const KNOWN_PLANTS = [
-      { match: /\bleid(?:y|ie|ey)'?s?\b/i, name: "Leidy's LLC", address: '266 W Cherry Ln, Souderton, PA' }
-    ];
-
     // The Google Maps key is locked in Supabase and used through the proxy, so miles
     // work for every company without the key ever being in this page.
     const gmapsKey = () => 'locked';
 
-    // A load that names Clemens goes to Hatfield, PA unless it says the Michigan plant.
-    // Any other plant keeps whatever name and address the sheet gave it.
+    // Matches a drop-off written on a load to one of this company's saved plants
+    // (by name or a short name like "leidys"), filling in the plant's address.
+    // When a short name fits several plants (e.g. "Clemens" in PA and MI), the state
+    // written on the load picks one; otherwise the company's default plant is used.
+    // A drop-off that matches no saved plant keeps whatever the sheet gave it.
+    const plainWords = t => String(t || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    const hasWords = (text, term) => {
+      const t = plainWords(term);
+      return Boolean(t) && ` ${text} `.includes(` ${t} `);
+    };
     export function resolveDropOff(destination, destinationAddress, notes = '', moveNumber = null) {
       const dest = String(destination || '').trim();
       const addr = String(destinationAddress || '').trim();
       // No drop-off written: leave it blank (the load card flags it red) instead of guessing a plant
       if (!dest && !addr) return { destination: '', destinationAddress: '' };
-      const plantText = `${dest} ${addr}`;
-      const toMichigan =
-        /\b(?:michigan|coldwater)\b/i.test(`${plantText} ${notes || ''}`) || /\bMI\b/.test(plantText);
-      const isClemens = /\b(?:clemens|hatfield)\b/i.test(dest);
-      if (toMichigan && (isClemens || /\bcoldwater\b/i.test(plantText))) {
-        return { destination: CLEMENS_PLANTS.coldwater.name, destinationAddress: addr || CLEMENS_PLANTS.coldwater.address };
-      }
-      if (isClemens) {
-        return { destination: /^clemens$/i.test(dest) ? CLEMENS_PLANTS.hatfield.name : dest, destinationAddress: addr || CLEMENS_PLANTS.hatfield.address };
-      }
-      const known = KNOWN_PLANTS.find(p => p.match.test(dest));
-      if (known) return { destination: known.name, destinationAddress: addr || known.address };
-      return { destination: dest, destinationAddress: addr };
+      const plants = window.__modMath.COMPANY_PLANTS || [];
+      if (!plants.length) return { destination: dest, destinationAddress: addr };
+
+      const destText = plainWords(dest);
+      const addrText = plainWords(addr);
+      const writtenState = window.__modMath.addressState(`${dest}, ${addr}`) || window.__modMath.addressState(notes);
+      let best = null;
+      plants.forEach(p => {
+        const terms = [p.name, ...p.aliases];
+        let score = terms.filter(t => hasWords(destText, t)).length;
+        if (addr && p.address && plainWords(p.address) === addrText) score += 5;
+        if (!score) return;
+        if (writtenState && p.state === writtenState) score += 3;
+        const rank = [score, p.isDefault ? 1 : 0, -p.sort];
+        if (!best || rank[0] > best.rank[0] || (rank[0] === best.rank[0] && (rank[1] > best.rank[1] || (rank[1] === best.rank[1] && rank[2] > best.rank[2])))) {
+          best = { p, rank };
+        }
+      });
+      if (!best) return { destination: dest, destinationAddress: addr };
+      const p = best.p;
+      // A longer written name that already includes the plant's name is kept as written
+      const name = dest && hasWords(destText, p.name) ? dest : p.name;
+      return { destination: name, destinationAddress: addr || p.address };
     }
 
     // Returns { miles, minutes } or { error }. Each trip is only looked up once.
@@ -4115,8 +4204,10 @@
     //  - PA Turnpike: a Class 5 tractor-trailer pays about 12.4x the car toll
     //    (2026 E-ZPass: most common trip $24.12 truck vs $1.94 car)
     //  - Ohio Turnpike (Michigan/Indiana runs): full trip westbound $58.75 truck vs $19 car
+    //  - Anywhere else in the US: about 4x the car toll (most toll roads charge a
+    //    5-axle truck 3-6x a car), so it's a rough guess
     // ---------------------------------------------------------------------------
-    const TRUCK_TOLL = { paFactor: 12.4, ohioCarFull: 19, ohioTruckFull: 58.75 };
+    const TRUCK_TOLL = { paFactor: 12.4, ohioCarFull: 19, ohioTruckFull: 58.75, otherFactor: 4 };
     const ROUTE_TOLL_PASSES = ['US_PA_EZPASSPA', 'US_OH_EZPASSOH', 'US_IN_EZPASSIN'];
     const routeOptionKey = l => `${String(l.pickupAddress || l.pickupFarm || '').trim()}|${String(l.destinationAddress || l.destination || '').trim()}`.toLowerCase();
 
@@ -4152,8 +4243,12 @@
       return { miles, minutes, carToll, hasTolls };
     }
 
-    function truckTollFromCar(carToll, destinationText) {
+    function truckTollFromCar(carToll, destinationText, originText = '') {
       if (!(carToll > 0)) return null;
+      const st = window.__modMath.addressState;
+      const fromPA = st(originText) === 'PA';
+      const toPA = st(destinationText) === 'PA';
+      if (!fromPA && !toPA) return carToll * TRUCK_TOLL.otherFactor;
       const viaOhio = /\b(?:michigan|coldwater|indiana|ohio)\b|,\s*(?:MI|IN|OH)\b/i.test(String(destinationText || ''));
       if (viaOhio && carToll > TRUCK_TOLL.ohioCarFull) {
         return (carToll - TRUCK_TOLL.ohioCarFull) * TRUCK_TOLL.paFactor + TRUCK_TOLL.ohioTruckFull;
@@ -4166,7 +4261,7 @@
       const to = String(load.destinationAddress || load.destination || '').trim();
       if (!from || !to) return null;
       const [toll, free] = await Promise.all([googleRoute(from, to, false), googleRoute(from, to, true)]);
-      const truckToll = truckTollFromCar(toll.carToll, to);
+      const truckToll = truckTollFromCar(toll.carToll, to, from);
       return {
         k: routeOptionKey(load),
         at: new Date().toISOString(),
@@ -4806,6 +4901,13 @@
         workWeek && workWeek > S0.thisWeekMonday()
           ? ` The dispatcher is planning the week of ${workWeek} (Monday) through ${S0.addDaysToIso(workWeek, 6)}, so a weekday name with no date (e.g. "Monday", "Tues") means that day in that week. "Tomorrow" and "today" still mean real dates relative to today.`
           : '';
+      // This company's own plants, so short names on texts and screenshots match them
+      const plantNote = COMPANY_PLANTS.length
+        ? ` This company's usual drop-off plants are: ${COMPANY_PLANTS.map(p => `"${p.name}"${p.aliases.length ? ` (also written ${p.aliases.map(a => `"${a}"`).join(', ')})` : ''}`).join('; ')}. When a load names one of these, return that plant's full name.`
+        : '';
+      const clemensRule = COMPANY_SETUP.features?.clemens_sheet
+        ? 'On a "SCHEDULED HOGS TO BE PICKED UP BY" sheet, every load goes to Clemens Food Group: return destination "Clemens" (Hatfield, PA), or "Clemens Food Group - Coldwater, MI" if that load says Michigan/Coldwater. On anything else (other sheets, screenshots, photos, text messages), use'
+        : 'Use';
 
       const systemPrompt = `You are an exhaustive, zero-omission livestock hauling dispatch parser.
     Process EVERY SINGLE PAGE of the attached document from top to bottom and extract 100% of all individual hog/livestock loads without skipping, summarizing, omitting, or truncating any row or field.
@@ -4819,8 +4921,8 @@
        - If a value is not printed on the sheet, return "" (or 0 for miles). Never guess.
        - Copy the complete, untruncated dispatch text block for each load into rawClipping.
     4. Split Loads: If two loads share the same Move Number and date because two different pig types ride separated on the same trailer (e.g., "Split NAE" and "Split FTR"), extract BOTH as separate items with splitTag set to "Split NAE" and "Split FTR". Loads with culls are NOT split loads (leave splitTag empty "").
-    5. Text messages & screenshots: The input may be a casual text message or a phone screenshot instead of a dispatch sheet (e.g. "Load at Jon Stauffer at 5, load 170 for leidys at 9"). Each "load at <farm> at <time>" is one load: pickupFarm is the farm, pickupTime is the time. Times are a.m. unless the message says pm/afternoon/evening. A bare number of animals ("170", "load 170") is the head count; put it in livestock (e.g. "170 Market Hogs"). "for <plant>" or "to <plant>" is the destination (e.g. "leidys" means "Leidy's LLC"). "at 9" after the destination is the dropoffTime. Words like "tomorrow" or a weekday mean that date relative to today (${today}).${aheadNote} Ignore phone UI text (names, timestamps of the messages, "Delivered", keyboard, battery, etc.).
-    6. Destination rule: On a "SCHEDULED HOGS TO BE PICKED UP BY" sheet, every load goes to Clemens Food Group: return destination "Clemens" (Hatfield, PA), or "Clemens Food Group - Coldwater, MI" if that load says Michigan/Coldwater. On anything else (other sheets, screenshots, photos, text messages), use ONLY the drop-off actually written for that load; if none is written, return destination "" and destinationAddress "". Never guess a plant.
+    5. Text messages & screenshots: The input may be a casual text message or a phone screenshot instead of a dispatch sheet (e.g. "Load at Jon Stauffer at 5, load 170 for leidys at 9"). Each "load at <farm> at <time>" is one load: pickupFarm is the farm, pickupTime is the time. Times are a.m. unless the message says pm/afternoon/evening. A bare number of animals ("170", "load 170") is the head count; put it in livestock (e.g. "170 Market Hogs"). "for <plant>" or "to <plant>" is the destination (a short name means that plant's full name). "at 9" after the destination is the dropoffTime. Words like "tomorrow" or a weekday mean that date relative to today (${today}).${aheadNote} Ignore phone UI text (names, timestamps of the messages, "Delivered", keyboard, battery, etc.).
+    6. Destination rule: ${clemensRule} ONLY the drop-off actually written for that load; if none is written, return destination "" and destinationAddress "". Never guess a plant.${plantNote}
     8. Times: pickupTime and dropoffTime must be times actually written for that load. If a time is not written, return "". Never fill in 9:00, 6:00 or any estimated time.
     7. Culls: If a load has culls (cull sows/hogs riding with the load), ALWAYS include them in the livestock field with the count, e.g. "160 Market Hogs + 8 Culls", and keep the cull line in rawClipping. Never drop culls.`;
 
@@ -5011,7 +5113,7 @@
         const fromPdfSheet = pendingPdfPageImages.length > 0;
         // Clemens "SCHEDULED HOGS TO BE PICKED UP BY" sheets never print the plant: every load
         // goes to Clemens (Hatfield, PA, or Coldwater, MI when the load says Michigan)
-        const clemensSheet = /SCHEDULED\s+HOGS\s+TO\s+BE\s+PICKED\s+UP\s+BY/i.test(combinedText);
+        const clemensSheet = Boolean(COMPANY_SETUP.features?.clemens_sheet) && /SCHEDULED\s+HOGS\s+TO\s+BE\s+PICKED\s+UP\s+BY/i.test(combinedText);
 
         const normalized = deduped.map(raw => {
           const milesNum = Number(raw.miles);
@@ -5027,7 +5129,8 @@
           if (
             cleanDestAddr &&
             /\b(?:farm|barn|hog\s*site|sow\s*unit)\b/i.test(cleanDestAddr) &&
-            !/\b(?:plant|foods?|pack|clemens|hatfield|smithfield|jbs|tyson|hormel|triumph|seaboard)\b/i.test(cleanDestAddr)
+            !/\b(?:plant|foods?|pack|packers?|packing|processing|meats?|beef|pork|clemens|hatfield|smithfield|jbs|tyson|hormel|triumph|seaboard|cargill|national beef|sale barn|auction|stockyards?)\b/i.test(cleanDestAddr) &&
+            !COMPANY_PLANTS.some(p => p.address && p.address.toLowerCase() === cleanDestAddr.toLowerCase())
           ) {
             cleanDestAddr = '';
           }
@@ -5036,7 +5139,14 @@
           const clipText = String(raw.rawClipping || '').toLowerCase();
           if (!fromPdfSheet && cleanDest) {
             const words = cleanDest.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length >= 4);
-            const written = !clipText || words.some(w => clipText.includes(w)) || (/leidy/.test(cleanDest.toLowerCase()) && /leid/.test(clipText));
+            // A saved plant also counts as written when its short name is in the text
+            const plainDest = cleanDest.toLowerCase().replace(/[\u2019']/g, '');
+            const plainClip = clipText.replace(/[\u2019']/g, '');
+            const viaAlias = COMPANY_PLANTS.some(p => {
+              const terms = [p.name, ...p.aliases].map(t => t.toLowerCase().replace(/[\u2019']/g, ''));
+              return terms.some(t => plainDest.includes(t)) && terms.some(t => t.length >= 4 && plainClip.includes(t));
+            });
+            const written = !clipText || words.some(w => clipText.includes(w)) || viaAlias;
             if (!written) {
               cleanDest = '';
               cleanDestAddr = '';
@@ -6968,7 +7078,7 @@
       }, 0);
     }
 
-    // Red box at the top of the week naming the days this driver leaves Pennsylvania
+    // Red box at the top of the week naming the days this driver leaves the company's home state
     function outOfStateWeekBox(weekLoads) {
       const seen = new Set();
       const lines = [];
@@ -9776,7 +9886,9 @@
       setVal('field-pickup-farm', existing ? existing.pickupFarm : '');
       setVal('field-farmer-phone', existing ? existing.farmerPhone : '');
       setVal('field-pickup-address', existing ? existing.pickupAddress : '');
-      setVal('field-destination', existing ? existing.destination : 'Clemens Food Group');
+      // New load: the company's default plant, if it has one
+      const defPlant = (window.__modMath.COMPANY_PLANTS || []).find(p => p.isDefault);
+      setVal('field-destination', existing ? existing.destination : defPlant ? defPlant.name : '');
       setVal('field-destination-address', existing ? existing.destinationAddress : '');
       setVal('field-livestock', existing ? existing.livestock : 'Market Hogs');
       setVal('field-miles', existing ? existing.miles : 65);
@@ -10353,7 +10465,7 @@
               <input type="checkbox" data-id="${id}" ${drv.oneLoadPerDay ? 'checked' : ''} onchange="toggleDriverRule(this.dataset.id, 'oneLoadPerDay', this.checked)" />
               <span>Only 1 Load a Day</span>
             </label>
-            <label class="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer" title="Only gets loads that stay in Pennsylvania">
+            <label class="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer" title="Only gets loads that stay in your home state (where your wash bays are)">
               <input type="checkbox" data-id="${id}" ${drv.localOnly ? 'checked' : ''} onchange="toggleDriverRule(this.dataset.id, 'localOnly', this.checked)" />
               <span>Local Loads Only</span>
             </label>
