@@ -1741,7 +1741,17 @@
 
     const pad2 = n => String(n).padStart(2, '0');
 
+    const timeMinCache = new Map();
     export function timeToMinutes(hhmm) {
+      const key = String(hhmm ?? '');
+      const hit = timeMinCache.get(key);
+      if (hit !== undefined) return hit;
+      const out = timeToMinutesRaw(hhmm);
+      if (timeMinCache.size > 5000) timeMinCache.clear();
+      timeMinCache.set(key, out);
+      return out;
+    }
+    function timeToMinutesRaw(hhmm) {
       if (!hhmm || !String(hhmm).includes(':')) return 360;
       const [h, m] = String(hhmm).split(':').map(n => parseInt(n, 10) || 0);
       return h * 60 + m;
@@ -1773,7 +1783,17 @@
     }
 
     // Whole days since 1970-01-01, used to compare times across midnight.
+    const dayNumCache = new Map();
     export function isoToDayNumber(isoDate) {
+      const key = String(isoDate ?? '');
+      const hit = dayNumCache.get(key);
+      if (hit !== undefined) return hit;
+      const out = isoToDayNumberRaw(isoDate);
+      if (dayNumCache.size > 5000) dayNumCache.clear();
+      dayNumCache.set(key, out);
+      return out;
+    }
+    function isoToDayNumberRaw(isoDate) {
       const p = parseIsoParts(isoDate);
       if (!p) return 0;
       return Math.round(Date.UTC(p[0], p[1] - 1, p[2]) / 86400000);
@@ -3303,12 +3323,22 @@
     // evenly, and make up next week for whoever got the good ones this week.
     // ---------------------------------------------------------------------------
     const pad2b = n => String(n).padStart(2, '0');
+    // Remembered per date: this is asked millions of times when balancing a big fleet
+    const weekStartCache = new Map();
     export function weekStartOf(iso) {
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
-      if (!m) return '';
-      const d = new Date(+m[1], +m[2] - 1, +m[3]);
-      d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-      return `${d.getFullYear()}-${pad2b(d.getMonth() + 1)}-${pad2b(d.getDate())}`;
+      const key = String(iso || '');
+      const hit = weekStartCache.get(key);
+      if (hit !== undefined) return hit;
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+      let out = '';
+      if (m) {
+        const d = new Date(+m[1], +m[2] - 1, +m[3]);
+        d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+        out = `${d.getFullYear()}-${pad2b(d.getMonth() + 1)}-${pad2b(d.getDate())}`;
+      }
+      if (weekStartCache.size > 5000) weekStartCache.clear();
+      weekStartCache.set(key, out);
+      return out;
     }
     function shiftWeek(mondayIso, weeks) {
       const [y, mo, d] = mondayIso.split('-').map(Number);
@@ -3337,6 +3367,30 @@
       return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2;
     }
 
+    // While a batch is being balanced, each driver's loads are kept in an index so a
+    // 200-driver fleet doesn't search every load on the board for every check.
+    // Outside balancing (IDX = null) everything reads appState.loads directly.
+    let IDX = null;
+    let IDX_POS = new Map(); // board order, so results match reading appState.loads
+    function idxBuild() {
+      IDX = new Map();
+      IDX_POS = new Map();
+      appState.loads.forEach(idxAdd);
+    }
+    function idxAdd(l) {
+      if (!IDX) return;
+      if (!IDX_POS.has(l)) IDX_POS.set(l, IDX_POS.size);
+      if (!IDX.has(l.driverId)) IDX.set(l.driverId, new Set());
+      IDX.get(l.driverId).add(l);
+    }
+    function idxMove(l, toId) {
+      if (IDX) IDX.get(l.driverId)?.delete(l);
+      l.driverId = toId;
+      idxAdd(l);
+    }
+    const loadsOfDriver = driverId =>
+      IDX ? [...(IDX.get(driverId) || [])].sort((a, b) => IDX_POS.get(a) - IDX_POS.get(b)) : appState.loads.filter(l => l.driverId === driverId);
+
     // Typical pay per mile for a week (with any loads still being assigned)
     function weekBaseline(mondayIso, extraTrailers = []) {
       const week = appState.loads.filter(l => weekStartOf(l.date) === mondayIso);
@@ -3350,7 +3404,7 @@
 
     // A driver's week: runs, pay, miles, and how much better than typical their loads were
     export function driverWeekSummary(driverId, mondayIso, baseline = null) {
-      const loads = appState.loads.filter(l => l.driverId === driverId && weekStartOf(l.date) === mondayIso);
+      const loads = loadsOfDriver(driverId).filter(l => l.driverId === driverId && weekStartOf(l.date) === mondayIso);
       const base = baseline || weekBaseline(mondayIso);
       const trailers = trailersOf(loads);
       return {
@@ -3368,7 +3422,7 @@
       let total = 0;
       [1, 2].forEach((back, i) => {
         const wk = shiftWeek(mondayIso, -back);
-        const live = appState.loads.some(l => l.driverId === driverId && weekStartOf(l.date) === wk);
+        const live = loadsOfDriver(driverId).some(l => l.driverId === driverId && weekStartOf(l.date) === wk);
         const q = live
           ? driverWeekSummary(driverId, wk).quality
           : appState.driverWeekStats?.find(r => r.driverId === driverId && r.weekStart === wk)?.quality || 0;
@@ -3647,9 +3701,12 @@
         }
       }
 
+      const candDay = isoToDayNumber(candidateLoad.date);
       for (const other of existingLoadsForDriver) {
         if (other.id === candidateLoad.id) continue;
         if (other.paidAt) continue;
+        // Loads 2+ days apart can't clash (same check turnaroundConflict makes, done early)
+        if (Math.abs(isoToDayNumber(other.date) - candDay) > 1) continue;
         // Other half of the same split trailer rides together, no washout needed
         const conflict = turnaroundConflict(candidateLoad, other);
         if (conflict) return { ok: false, reason: conflict };
@@ -3660,6 +3717,13 @@
 
     // Adds the loads to appState.loads with a driver chosen for each trailer.
     export function autoBalanceIncomingBatch(incomingLoads) {
+      try {
+        return autoBalanceIncomingBatchInner(incomingLoads);
+      } finally {
+        IDX = null; // the index only lives while a batch is being balanced
+      }
+    }
+    function autoBalanceIncomingBatchInner(incomingLoads) {
       let assignedCount = 0;
       let overflowCount = 0;
 
@@ -3702,6 +3766,7 @@
           return qb - qa;
         });
 
+      idxBuild();
       const movable = []; // this batch's loads the clean-up passes may rearrange
       order.forEach(({ g: group, t: trailer }) => {
         const primary = group[0];
@@ -3714,6 +3779,7 @@
           group.forEach(item => {
             item.driverId = existingPartner.driverId;
             appState.loads.push(item);
+            idxAdd(item);
             assignedCount += 1;
           });
           return;
@@ -3724,7 +3790,7 @@
         const rankedDrivers = appState.drivers
           .filter(d => !d.backupOnly)
           .map(drv => {
-            const drvLoads = appState.loads.filter(l => l.driverId === drv.id && !l.paidAt);
+            const drvLoads = loadsOfDriver(drv.id).filter(l => l.driverId === drv.id && !l.paidAt);
             const check = checkDriverEligibilityForLoad(drv, primary, drvLoads);
             const cost = check.ok ? fairnessCost(drv.id, trailer, baseline) : Infinity;
             const totalPay = sumLoadPay(drvLoads, appState.loads);
@@ -3737,11 +3803,16 @@
         group.forEach(item => {
           item.driverId = chosenDriverId;
           appState.loads.push(item);
+          idxAdd(item);
         });
         movable.push(group);
       });
 
-      fillDriversBeforeOverflow(movable);
+      try {
+        fillDriversBeforeOverflow(movable);
+      } finally {
+        IDX = null;
+      }
 
       movable.forEach(group =>
         group.forEach(item => {
@@ -3763,17 +3834,44 @@
       const autoDrivers = appState.drivers.filter(d => !d.backupOnly); // backup drivers: by hand only
       if (!groups.length || !autoDrivers.length) return;
       const isOver = g => !g[0].driverId || g[0].driverId === OVERFLOW;
-      const setDriver = (g, id) => g.forEach(l => (l.driverId = id));
+      // Each driver's unpaid loads, kept up to date as loads move between drivers
+      const byDriver = new Map();
+      const bucket = id => {
+        if (!byDriver.has(id)) byDriver.set(id, new Set());
+        return byDriver.get(id);
+      };
+      const boardPos = new Map(appState.loads.map((l, i) => [l, i]));
+      appState.loads.forEach(l => {
+        if (!l.paidAt) bucket(l.driverId).add(l);
+      });
+      const setDriver = (g, id) =>
+        g.forEach(l => {
+          if (!l.paidAt) {
+            bucket(l.driverId).delete(l);
+            bucket(id).add(l);
+          }
+          idxMove(l, id);
+        });
       const payOf = g => (trailersOf(g)[0] || { pay: 0 }).pay;
       const canTake = (drv, g) => {
         const ids = new Set(g.map(l => l.id));
-        const others = appState.loads.filter(l => l.driverId === drv.id && !l.paidAt && !ids.has(l.id));
+        const others = [];
+        bucket(drv.id).forEach(l => {
+          if (!ids.has(l.id)) others.push(l);
+        });
+        others.sort((a, b) => boardPos.get(a) - boardPos.get(b));
         return checkDriverEligibilityForLoad(drv, g[0], others).ok;
+      };
+      // A week's typical pay per mile doesn't depend on who has the loads
+      const baselines = new Map();
+      const baselineFor = mon => {
+        if (!baselines.has(mon)) baselines.set(mon, weekBaseline(mon));
+        return baselines.get(mon);
       };
       // Cheapest fair home for a load among drivers who have time (null if none)
       const bestHome = (g, skipId = null) => {
         const t = trailersOf(g)[0] || { pay: 0, miles: 0, date: g[0].date };
-        const base = weekBaseline(weekStartOf(g[0].date));
+        const base = baselineFor(weekStartOf(g[0].date));
         let best = null;
         autoDrivers.forEach(drv => {
           if (drv.id === skipId || !canTake(drv, g)) return;
