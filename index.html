@@ -1354,7 +1354,10 @@
           <p class="text-[11px] text-slate-500">Finds packing plants, sale barns and livestock wash bays within about 175 miles. Check the ones you use regularly.</p>
         </div>
         <div class="space-y-1.5">
-          <label for="setup-livestock" class="block text-xs font-extrabold uppercase text-slate-600">What do you haul?</label>
+          <label for="setup-timezone" class="block text-xs font-extrabold uppercase text-slate-600">Your time zone</label>
+          <select id="setup-timezone" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-bold"></select>
+          <p class="text-[11px] text-slate-500">Times on loads are the local time at the farm or plant. A time in another zone gets a small label like <span class="font-black text-purple-700">CT</span>.</p>
+          <label for="setup-livestock" class="block text-xs font-extrabold uppercase text-slate-600 pt-1">What do you haul?</label>
           <select id="setup-livestock" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-bold">
             <option value="hogs">Hogs</option>
             <option value="cattle">Cattle</option>
@@ -1965,6 +1968,41 @@
     }
     export const stateName = code => US_STATES[code] || code || '';
 
+    // Time zones: each state's main zone (a few states are split; the bigger part is used).
+    // Load times are the local time where the farm or plant is, so a time at a place in
+    // another zone than the company's gets a short label like "CT".
+    const ZONE_STATES = {
+      'America/New_York': 'CT DE DC FL GA IN KY ME MD MA MI NH NJ NY NC OH PA RI SC VT VA WV',
+      'America/Chicago': 'AL AR IL IA KS LA MN MS MO NE ND OK SD TN TX WI',
+      'America/Denver': 'CO ID MT NM UT WY',
+      'America/Phoenix': 'AZ',
+      'America/Los_Angeles': 'CA NV OR WA',
+      'America/Anchorage': 'AK',
+      'Pacific/Honolulu': 'HI'
+    };
+    export const TIME_ZONES = [
+      ['America/New_York', 'Eastern (ET)', 'ET'],
+      ['America/Chicago', 'Central (CT)', 'CT'],
+      ['America/Denver', 'Mountain (MT)', 'MT'],
+      ['America/Phoenix', 'Arizona (no daylight saving)', 'AZ'],
+      ['America/Los_Angeles', 'Pacific (PT)', 'PT'],
+      ['America/Anchorage', 'Alaska (AKT)', 'AKT'],
+      ['Pacific/Honolulu', 'Hawaii (HT)', 'HT']
+    ];
+    export function zoneForState(code) {
+      return Object.keys(ZONE_STATES).find(z => ZONE_STATES[z].split(' ').includes(code)) || '';
+    }
+    export function companyTimeZone() {
+      return COMPANY_SETUP.timeZone || zoneForState(COMPANY_SETUP.homeStates[0]) || '';
+    }
+    // ' CT' when the place is in a different zone than the company, otherwise ''
+    export function zoneTag(address) {
+      const home = companyTimeZone();
+      const zone = zoneForState(addressState(address));
+      if (!home || !zone || zone === home) return '';
+      return (TIME_ZONES.find(t => t[0] === zone) || [])[2] || '';
+    }
+
     // What the company hauls sets the wording used when a load doesn't say
     export function defaultLivestock() {
       const kind = COMPANY_SETUP.features?.livestock;
@@ -2127,6 +2165,10 @@
       stateName,
       defaultLivestock,
       headWeightInfo,
+      TIME_ZONES,
+      zoneForState,
+      companyTimeZone,
+      zoneTag,
       MAX_PAYLOAD_LBS,
       UNLOAD_MINUTES,
       WASH_MINUTES,
@@ -6188,7 +6230,7 @@
                     ? ` <button type="button" data-farm="${escapeHtml(load.pickupFarm)}" onclick="openFarmNoteModal(this.dataset.farm)" title="Farm note" class="cursor-pointer">&#128221;</button>`
                     : ''
                 }</span>
-                <span class="text-haul-amber shrink-0">${escapeHtml(formatTime12Hr(load.pickupTime))}</span>
+                <span class="text-haul-amber shrink-0">${escapeHtml(formatTime12Hr(load.pickupTime))}${(() => { const z = window.__modMath.zoneTag(load.pickupAddress); return z ? ` <span class="text-[10px] font-black text-purple-700" title="Local time at this place">${z}</span>` : ''; })()}</span>
               </div>
               ${
                 load.pickupAddress
@@ -6199,7 +6241,7 @@
             <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
               <div class="flex justify-between gap-2 font-extrabold text-slate-900">
                 <span>A: ${load.destination ? escapeHtml(load.destination) : '<span class="text-red-700">&mdash;</span>'}</span>
-                <span class="text-emerald-700 shrink-0">${window.__modMath.dropoffDayLabel(load) ? `${escapeHtml(window.__modMath.dropoffDayLabel(load))} ` : ''}${escapeHtml(formatTime12Hr(load.dropoffTime))}</span>
+                <span class="text-emerald-700 shrink-0">${window.__modMath.dropoffDayLabel(load) ? `${escapeHtml(window.__modMath.dropoffDayLabel(load))} ` : ''}${escapeHtml(formatTime12Hr(load.dropoffTime))}${(() => { const z = window.__modMath.zoneTag(load.destinationAddress); return z ? ` <span class="text-[10px] font-black text-purple-700" title="Local time at this place">${z}</span>` : ''; })()}</span>
               </div>
               ${load.destinationAddress ? `<div class="text-slate-500 mt-0.5">${escapeHtml(load.destinationAddress)}</div>` : ''}
               ${
@@ -7973,7 +8015,7 @@
             <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-black uppercase text-haul-amber">Pickup (P)</span>
-                <span class="font-black text-slate-900">${escapeHtml(formatTime12Hr(load.pickupTime))}</span>
+                <span class="font-black text-slate-900">${escapeHtml(formatTime12Hr(load.pickupTime))}${(() => { const z = window.__modMath.zoneTag(load.pickupAddress); return z ? ` <span class="text-[10px] font-black text-purple-700" title="Local time at this place">${z}</span>` : ''; })()}</span>
               </div>
               <div class="font-extrabold text-slate-900 text-base">${escapeHtml(load.pickupFarm)}</div>
               ${load.pickupAddress ? `<div class="text-xs text-slate-600">${escapeHtml(load.pickupAddress)}</div>` : ''}
@@ -7987,7 +8029,7 @@
             <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-black uppercase text-emerald-700">Delivery (A)</span>
-                <span class="font-black text-slate-900">${escapeHtml(formatTime12Hr(load.dropoffTime))}</span>
+                <span class="font-black text-slate-900">${escapeHtml(formatTime12Hr(load.dropoffTime))}${(() => { const z = window.__modMath.zoneTag(load.destinationAddress); return z ? ` <span class="text-[10px] font-black text-purple-700" title="Local time at this place">${z}</span>` : ''; })()}</span>
               </div>
               ${window.__modMath.dropoffDayLabel(load) ? `<div class="text-xs font-black text-red-700 uppercase">&#128197; Drop off ${escapeHtml(window.__modMath.dropoffDayLabel(load))}: not the pickup day</div>` : ''}
               <div class="font-extrabold text-slate-900 text-base">${escapeHtml(load.destination)}</div>
@@ -10954,6 +10996,10 @@
       M.LOCAL_WASHBAYS.forEach(p => add('washbay', p));
       document.getElementById('setup-area').value = M.COMPANY_SETUP.homeArea || '';
       document.getElementById('setup-livestock').value = M.COMPANY_SETUP.features?.livestock || 'hogs';
+      const tz = document.getElementById('setup-timezone');
+      tz.innerHTML = M.TIME_ZONES.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
+      tz.value = M.companyTimeZone() || Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago';
+      if (!tz.value) tz.value = 'America/Chicago';
       document.getElementById('setup-subtitle').textContent =
         appState.companySetupDone === false
           ? 'Welcome! Type where you haul most, then check the plants and wash bays you use. You can change these any time in Settings.'
@@ -11009,6 +11055,8 @@
         const [center] = await placesSearch(area, null, 1);
         const loc = center?.location;
         if (!loc) throw new Error("Couldn't find that area. Try a town and state, like \"Worthington, MN\".");
+        const areaZone = window.__modMath.zoneForState(window.__modMath.addressState(center.formattedAddress || area));
+        if (areaZone) document.getElementById('setup-timezone').value = areaZone;
         // About 175 miles each way
         const dLat = 2.5;
         const dLng = 2.5 / Math.max(0.3, Math.cos((loc.latitude * Math.PI) / 180));
@@ -11086,7 +11134,10 @@
         }
         const area = val('setup-area').trim();
         const features = { ...(window.__modMath.COMPANY_SETUP.features || {}), livestock: val('setup-livestock') || 'hogs' };
-        const upd = await supabase.from('companies').update({ setup_done: true, home_area: area || null, features }).eq('id', companyId);
+        const upd = await supabase
+          .from('companies')
+          .update({ setup_done: true, home_area: area || null, features, time_zone: val('setup-timezone') || null })
+          .eq('id', companyId);
         if (upd.error) throw upd.error;
         appState.companySetupDone = true;
         await fetchTenantDataFromSupabase();
