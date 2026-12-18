@@ -1300,6 +1300,29 @@
     </div>
   </div>
 
+  <!-- App owner: delete another trucking company -->
+  <div id="delete-company-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[70] flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden">
+      <div class="bg-red-800 text-white px-5 py-4 flex items-center justify-between">
+        <h3 class="font-extrabold text-lg">&#128465; Delete Company</h3>
+        <button type="button" onclick="closeDeleteCompanyModal()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <form class="p-5 space-y-3" onsubmit="event.preventDefault(); confirmDeleteCompany()">
+        <div class="text-xs text-slate-700 leading-snug space-y-2">
+          <p class="font-extrabold text-red-800">Delete <span id="delete-company-name"></span>?</p>
+          <p>Every login in this company (owner, dispatchers and drivers) is deleted right away, along with their passwords, PINs and invite links. Nobody in the company can sign in anymore.</p>
+          <p>Their loads, drivers and pay records are <strong>kept for one year</strong>, then permanently removed.</p>
+        </div>
+        <input type="password" id="delete-company-password" autocomplete="current-password" placeholder="Your password" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold focus:border-red-700 focus:outline-none" />
+        <input type="text" id="delete-company-confirm" autocomplete="off" placeholder="Type the company name" class="w-full rounded-xl border-2 border-red-300 px-3 py-2.5 text-sm font-bold focus:border-red-700 focus:outline-none" />
+        <div class="flex gap-2">
+          <button type="button" onclick="closeDeleteCompanyModal()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold py-3 rounded-xl cursor-pointer">Cancel</button>
+          <button type="submit" id="delete-company-btn" class="flex-1 bg-red-700 hover:bg-red-800 text-white font-extrabold py-3 rounded-xl cursor-pointer">Delete Company</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="forgot-pin-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[60] flex items-center justify-center p-4 no-print">
     <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden">
       <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between">
@@ -10548,10 +10571,23 @@
         return;
       }
       const fmt = iso => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+      adminCompanyCache = data;
       box.innerHTML = data
         .map(c => {
-          const isMine = c.company_id === appState.companyId;
+          const isMine = c.company_id === appState.companyId || c.is_app_owner;
           const how = c.joined_by_invite ? `Invite link (sent ${escapeHtml(fmt(c.invite_sent_at))})` : isMine ? 'Your company' : 'Master code';
+          if (c.deleted_at) {
+            return `
+            <div class="bg-slate-100 rounded-lg border border-slate-200 px-2.5 py-2 opacity-80">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-extrabold text-slate-500 truncate line-through">${escapeHtml(c.company_name || 'Unnamed')}</span>
+                <span class="text-[10px] font-extrabold text-red-700 shrink-0">DELETED ${escapeHtml(fmt(c.deleted_at))}</span>
+              </div>
+              <div class="text-[11px] font-semibold text-slate-500">
+                No logins &bull; ${Number(c.load_count) || 0} load${Number(c.load_count) === 1 ? '' : 's'} kept until ${escapeHtml(fmt(c.purge_after))}
+              </div>
+            </div>`;
+          }
           return `
             <div class="bg-white rounded-lg border ${isMine ? 'border-emerald-400' : 'border-slate-200'} px-2.5 py-2">
               <div class="flex items-center justify-between gap-2">
@@ -10559,12 +10595,71 @@
                 <span class="text-[10px] font-bold text-slate-500 shrink-0">Joined ${escapeHtml(fmt(c.created_at))}</span>
               </div>
               <div class="text-[11px] text-slate-600 truncate">${escapeHtml(c.owner_email || 'no owner email')}</div>
-              <div class="text-[11px] font-semibold text-slate-500">
-                ${Number(c.driver_count) || 0} driver${Number(c.driver_count) === 1 ? '' : 's'} &bull; ${Number(c.load_count) || 0} load${Number(c.load_count) === 1 ? '' : 's'} &bull; ${how}
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-[11px] font-semibold text-slate-500">
+                  ${Number(c.driver_count) || 0} driver${Number(c.driver_count) === 1 ? '' : 's'} &bull; ${Number(c.load_count) || 0} load${Number(c.load_count) === 1 ? '' : 's'} &bull; ${how}
+                </div>
+                ${isMine ? '' : `<button type="button" data-id="${escapeHtml(c.company_id)}" onclick="openDeleteCompanyModal(this.dataset.id)" class="shrink-0 text-[11px] font-extrabold text-red-700 hover:bg-red-50 border border-red-200 rounded-md px-2 py-0.5 cursor-pointer">Delete</button>`}
               </div>
             </div>`;
         })
         .join('');
+    }
+
+    // App owner: delete another company. Logins and passwords go now; data is kept one year.
+    let adminCompanyCache = [];
+    let deleteCompanyId = null;
+    function openDeleteCompanyModal(companyId) {
+      const c = adminCompanyCache.find(x => x.company_id === companyId);
+      if (!c) return;
+      deleteCompanyId = companyId;
+      document.getElementById('delete-company-name').textContent = c.company_name || 'Unnamed';
+      document.getElementById('delete-company-password').value = '';
+      document.getElementById('delete-company-confirm').value = '';
+      document.getElementById('delete-company-modal').classList.remove('hidden');
+    }
+    function closeDeleteCompanyModal() {
+      deleteCompanyId = null;
+      document.getElementById('delete-company-modal').classList.add('hidden');
+    }
+    async function confirmDeleteCompany() {
+      const c = adminCompanyCache.find(x => x.company_id === deleteCompanyId);
+      if (!c) return closeDeleteCompanyModal();
+      const password = val('delete-company-password');
+      const confirmName = val('delete-company-confirm').trim();
+      if (!password) return showToast('Enter your password.', 'error');
+      if (confirmName.toLowerCase() !== String(c.company_name || '').trim().toLowerCase()) {
+        return showToast('Type the company name exactly to confirm.', 'error');
+      }
+      const btn = document.getElementById('delete-company-btn');
+      btn.disabled = true;
+      btn.textContent = 'Deleting...';
+      try {
+        const { data, error } = await supabase.functions.invoke('admin-delete-company', {
+          body: { company_id: c.company_id, confirm_name: confirmName, password }
+        });
+        if (error) {
+          let msg = '';
+          try {
+            msg = (await error.context.json()).error || '';
+          } catch (e) {}
+          throw new Error(msg || friendlyError(error, 'Could not delete the company.'));
+        }
+        if (!data?.deleted) throw new Error('Could not delete the company.');
+        closeDeleteCompanyModal();
+        await loadAdminCompanyList();
+        showToast(
+          data.logins_failed
+            ? `${c.company_name} deleted. Their access is cut off, but ${data.logins_failed} login(s) could not be removed; try again later.`
+            : `${c.company_name} deleted. ${data.logins_removed} login(s) removed. Their data is kept for one year.`,
+          data.logins_failed ? 'info' : 'success'
+        );
+      } catch (err) {
+        showToast(err.message || 'Could not delete the company.', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Delete Company';
+      }
     }
 
     // One-time link for another trucking company to set up its own separate account.
@@ -10769,6 +10864,9 @@
       closeForgotPinModal,
       saveForgotPin,
       loadAdminCompanyList,
+      openDeleteCompanyModal,
+      closeDeleteCompanyModal,
+      confirmDeleteCompany,
       saveLockedApiKeys,
       openSettingsModal,
       closeSettingsModal,
