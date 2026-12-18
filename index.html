@@ -1230,6 +1230,16 @@
           </div>
         </div>
 
+        <div id="team-box" class="hidden bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold uppercase text-slate-700">Dispatchers</span>
+            <button type="button" onclick="closeSettingsModal(); openActivityLog()" class="text-[11px] font-extrabold text-haul-navy hover:underline cursor-pointer">Change History</button>
+          </div>
+          <div id="team-list" class="space-y-1.5 text-xs"></div>
+          <button type="button" id="copy-dispatcher-invite-btn" onclick="copyDispatcherInviteLink()" class="w-full bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-extrabold text-xs py-2 rounded-lg cursor-pointer">+ Copy Dispatcher Invite Link</button>
+          <p class="text-[11px] text-slate-500 leading-snug">Each dispatcher gets their own login. They still need the Dispatcher PIN to open the board. Change History shows who added, moved or changed loads and drivers.</p>
+        </div>
+
         <button type="button" onclick="closeSettingsModal(); openCompanySetup()" class="w-full bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-extrabold text-sm py-2.5 rounded-xl cursor-pointer">
           &#128205; Plants &amp; Wash Bays
         </button>
@@ -1302,6 +1312,20 @@
           <button type="submit" id="delete-account-btn" class="flex-1 bg-red-700 hover:bg-red-800 text-white font-extrabold py-3 rounded-xl cursor-pointer">Delete Forever</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Change history: who did what -->
+  <div id="activity-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[65] flex items-center justify-center p-2 sm:p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[95vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between shrink-0">
+        <h3 class="font-extrabold text-lg">Change History</h3>
+        <button type="button" onclick="document.getElementById('activity-modal').classList.add('hidden')" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <div class="p-3 border-b border-slate-200 shrink-0">
+        <input type="search" id="activity-search" placeholder="Search a Move #, farm, driver or dispatcher" oninput="renderActivityLog()" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+      </div>
+      <div id="activity-list" class="p-3 overflow-y-auto space-y-1 text-xs"></div>
     </div>
   </div>
 
@@ -8102,6 +8126,7 @@
     }
 
     let companyInviteToken = '';
+    let dispatcherInviteToken = '';
 
     let lockedInviteToken = '';
 
@@ -8133,8 +8158,25 @@
         toggleDriverSignUpFields(true);
         showOnlyLoginCard('driver');
       }
+      // Dispatcher invite from a company owner: make your own dispatcher login
+      const dInvite = params.get('dispatcher_invite');
+      if (dInvite && !invite) {
+        dispatcherInviteToken = dInvite.trim();
+        showOnlyLoginCard('company');
+        document.getElementById('company-create-fields')?.classList.remove('hidden');
+        const nameInput = document.getElementById('supabase-company-name-input');
+        if (nameInput) nameInput.placeholder = 'Your Full Name';
+        document.getElementById('supabase-new-company-pin-input')?.classList.add('hidden');
+        const createBtn = document.getElementById('create-company-btn');
+        if (createBtn) {
+          createBtn.textContent = 'Create My Dispatcher Login';
+          createBtn.classList.remove('hidden');
+        }
+        const sub = document.getElementById('login-subheading');
+        if (sub) sub.textContent = 'Enter your email, a password and your name, then tap Create My Dispatcher Login. Ask the company owner for the Dispatcher PIN.';
+      }
       const cInvite = params.get('company_invite');
-      if (cInvite && !invite) {
+      if (cInvite && !invite && !dInvite) {
         companyInviteToken = cInvite.trim();
         showOnlyLoginCard('company');
         document.getElementById('company-create-fields')?.classList.remove('hidden');
@@ -8315,7 +8357,9 @@
         formEl.classList.remove('hidden');
         if (credFields) credFields.classList.add('hidden');
         showBar(
-          companyInviteToken
+          dispatcherInviteToken
+            ? `${user.email}: enter your full name below and tap Create My Dispatcher Login`
+            : companyInviteToken
             ? `${user.email}: fill in your company name and PIN below and tap Create My Company`
             : `${user.email}: not part of a company. Open your company invite link to set one up.`
         );
@@ -8351,7 +8395,9 @@
       }
       await updateSupabaseAuthUI();
 
-      if (!membership && companyInviteToken) {
+      if (!membership && dispatcherInviteToken) {
+        showToast('Signed in. Now enter your full name and tap Create My Dispatcher Login.', 'info');
+      } else if (!membership && companyInviteToken) {
         showToast('Signed in. Now fill in your Company Name and a Dispatcher PIN, then tap Create My Company.', 'info');
       } else if (!membership) {
         showToast('Signed in, but this account is not part of a company. New companies need an invite link from the app owner.', 'info');
@@ -8363,6 +8409,7 @@
     }
 
     async function signUpSupabaseCompany() {
+      if (dispatcherInviteToken) return signUpDispatcherFromInvite();
       const email = val('supabase-email-input').trim();
       const password = val('supabase-password-input');
       const companyName = val('supabase-company-name-input').trim();
@@ -8427,6 +8474,52 @@
       });
       await updateSupabaseAuthUI();
       showToast(`${companyName} created! Enter your new Dispatcher PIN to open the board.`, 'success');
+    }
+
+    // A dispatcher invited by the company owner makes their own login
+    async function signUpDispatcherFromInvite() {
+      const email = val('supabase-email-input').trim();
+      const password = val('supabase-password-input');
+      const fullName = val('supabase-company-name-input').trim();
+      if (!fullName) {
+        showToast('Enter your full name.', 'error');
+        return;
+      }
+      let user = await getCurrentUser();
+      if (!user) {
+        if (!email || !password) {
+          showToast('Enter your email and a password for your dispatcher login.', 'error');
+          return;
+        }
+        if (!(await agreeToTermsBeforeSignUp())) return;
+        const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.href } });
+        if (error) {
+          showToast(friendlyError(error, 'Could not create the account.'), 'error');
+          return;
+        }
+        if (isExistingAccount(data)) {
+          showToast('An account with this email already exists. Tap Sign In with that email and password, then tap Create My Dispatcher Login.', 'error');
+          return;
+        }
+        if (!data?.session) {
+          showToast('Account created. Check your email (and spam folder) to confirm it, then open your invite link again, tap Sign In, and tap Create My Dispatcher Login.', 'success');
+          return;
+        }
+        user = data.user;
+      }
+      const { error: rpcError } = await supabase.rpc('redeem_dispatcher_invite', { p_token: dispatcherInviteToken, p_full_name: fullName });
+      if (rpcError) {
+        showToast(friendlyError(rpcError, 'Could not use this invite.'), 'error');
+        return;
+      }
+      try {
+        await connectTenant(user);
+      } catch (err) {
+        showToast(friendlyError(err, 'Login created, but the company could not be loaded. Refresh the page.'), 'error');
+      }
+      document.getElementById('supabase-password-input').value = '';
+      await updateSupabaseAuthUI();
+      showToast(`You're a dispatcher for ${appState.companyName}! Enter the Dispatcher PIN to open the board.`, 'success');
     }
 
     // ---------------------------------------------------------------------------
@@ -10947,6 +11040,107 @@
       }
     }
 
+
+    // ---------------------------------------------------------------------------
+    // Dispatchers (each with their own login) and change history
+    // ---------------------------------------------------------------------------
+    async function loadTeamList() {
+      const box = document.getElementById('team-box');
+      const list = document.getElementById('team-list');
+      if (!box || !list) return;
+      box.classList.remove('hidden');
+      const isOwner = appState.memberRole === 'owner';
+      document.getElementById('copy-dispatcher-invite-btn')?.classList.toggle('hidden', !isOwner);
+      list.innerHTML = '<p class="text-slate-500 font-semibold">Loading...</p>';
+      const { data, error } = await supabase.rpc('list_company_staff');
+      if (error) {
+        list.innerHTML = '';
+        return;
+      }
+      list.innerHTML = (data || [])
+        .map(
+          m => `
+          <div class="flex items-center justify-between gap-2 bg-white rounded-lg border border-slate-200 px-2.5 py-1.5">
+            <div class="min-w-0">
+              <div class="font-extrabold text-slate-900 truncate">${escapeHtml(m.full_name || m.email)}${m.is_me ? ' (you)' : ''}</div>
+              <div class="text-[11px] text-slate-500 truncate">${escapeHtml(m.email)} &bull; ${m.role === 'owner' ? 'Owner' : 'Dispatcher'}</div>
+            </div>
+            ${isOwner && m.role === 'dispatcher' ? `<button type="button" data-id="${escapeHtml(m.user_id)}" data-name="${escapeHtml(m.full_name || m.email)}" onclick="removeDispatcher(this.dataset.id, this.dataset.name)" class="shrink-0 text-[11px] font-extrabold text-red-700 border border-red-200 rounded-md px-2 py-0.5 hover:bg-red-50 cursor-pointer">Remove</button>` : ''}
+          </div>`
+        )
+        .join('');
+    }
+
+    async function copyDispatcherInviteLink() {
+      const { data: token, error } = await supabase.rpc('create_dispatcher_invite');
+      if (error || !token) {
+        showToast(friendlyError(error, 'Could not create a dispatcher invite.'), 'error');
+        return;
+      }
+      const params = new URLSearchParams({ dispatcher_invite: token });
+      const link = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
+      const msg = `You're invited to dispatch for ${appState.companyName} on the Livestock Hauling Dispatch app: ${link} (this link works once and expires in 14 days). Make your own login, then use the Dispatcher PIN I give you to open the board.`;
+      if (await copyText(msg)) {
+        showToast('Dispatcher invite link copied. It works once and expires in 14 days.', 'success');
+      } else {
+        window.prompt('Copy this invite message and send it to the dispatcher:', msg);
+      }
+    }
+
+    async function removeDispatcher(userId, name) {
+      if (!window.confirm(`Remove ${name}? Their dispatcher login stops working right away.`)) return;
+      const { error } = await supabase.rpc('remove_dispatcher', { p_user: userId });
+      if (error) {
+        showToast(friendlyError(error, 'Could not remove the dispatcher.'), 'error');
+        return;
+      }
+      showToast(`${name} removed.`, 'success');
+      loadTeamList();
+    }
+
+    let activityRows = [];
+    async function openActivityLog() {
+      if (!requireDispatcher()) return;
+      document.getElementById('activity-modal').classList.remove('hidden');
+      const list = document.getElementById('activity-list');
+      list.innerHTML = '<p class="text-slate-500 font-semibold p-2">Loading...</p>';
+      const { data, error } = await supabase
+        .from('activity_log')
+        .select('user_name, kind, action, summary, changed_at')
+        .eq('company_id', appState.companyId)
+        .order('changed_at', { ascending: false })
+        .limit(500);
+      if (error) {
+        list.innerHTML = `<p class="text-red-700 font-semibold p-2">${escapeHtml(friendlyError(error, 'Could not load the history.'))}</p>`;
+        return;
+      }
+      activityRows = data || [];
+      renderActivityLog();
+    }
+    function renderActivityLog() {
+      const list = document.getElementById('activity-list');
+      if (!list) return;
+      const q = val('activity-search').trim().toLowerCase();
+      const rows = q ? activityRows.filter(r => `${r.user_name} ${r.summary}`.toLowerCase().includes(q)) : activityRows;
+      if (!rows.length) {
+        list.innerHTML = '<p class="text-slate-500 font-semibold p-2">Nothing yet. Changes to loads and drivers show up here.</p>';
+        return;
+      }
+      const color = { added: 'text-emerald-700', changed: 'text-blue-700', deleted: 'text-red-700' };
+      list.innerHTML = rows
+        .map(
+          r => `
+          <div class="bg-white rounded-lg border border-slate-200 px-2.5 py-1.5">
+            <div class="flex justify-between gap-2">
+              <span class="font-extrabold text-slate-900 truncate">${escapeHtml(r.user_name || 'Someone')} <span class="${color[r.action] || ''}">${escapeHtml(r.action)}</span> ${r.kind === 'driver' ? 'a driver' : 'a load'}</span>
+              <span class="shrink-0 text-[10px] font-bold text-slate-500">${escapeHtml(new Date(r.changed_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span>
+            </div>
+            <div class="text-[11px] text-slate-600">${escapeHtml(r.summary)}</div>
+          </div>`
+        )
+        .join('');
+    }
+
     // App owner: delete another company. Logins and passwords go now; data is kept one year.
     let adminCompanyCache = [];
     let deleteCompanyId = null;
@@ -11056,6 +11250,7 @@
       document.getElementById('rate-flat-medium').value = appState.rates.flatMedium;
       document.getElementById('rate-flat-long').value = appState.rates.flatLong;
       refreshLockedKeyStatus();
+      loadTeamList();
       document.getElementById('setting-company-id').value = appState.companyId || '';
       const companyInviteBox = document.getElementById('company-invite-box');
       if (companyInviteBox) {
@@ -11210,6 +11405,10 @@
       closeDeleteCompanyModal,
       openCompanySetup,
       closeCompanySetup,
+      copyDispatcherInviteLink,
+      removeDispatcher,
+      openActivityLog,
+      renderActivityLog,
       toggleSetupItem,
       searchSetupPlaces,
       addSetupPlaceByHand,
