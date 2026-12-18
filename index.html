@@ -1071,6 +1071,7 @@
           <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Dispatch Clipping / Notes</label>
           <textarea id="field-notes" rows="2" class="w-full rounded-xl border border-slate-300 p-2.5 text-xs"></textarea>
         </div>
+        <div id="load-attachments-section" class="hidden rounded-xl border border-slate-200 bg-slate-50 p-3"></div>
         <div class="rounded-xl border-2 border-amber-300 bg-amber-50 p-3 space-y-2">
           <label class="block text-xs font-extrabold uppercase text-amber-900">&#128221; Private Note for the Driver</label>
           <p class="text-[11px] font-semibold text-amber-900/80 -mt-1">"Just this load": only the assigned driver sees it. "Every load from this farm": stays with the farm, so whoever hauls from it sees it.</p>
@@ -2729,7 +2730,7 @@
       const seq = ++fetchSeq;
 
       try {
-        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes, timeOffRes, farmDispNoteRes, placesRes, geoRes] = await Promise.all([
+        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes, timeOffRes, farmDispNoteRes, placesRes, geoRes, attachRes] = await Promise.all([
           supabase.from('companies').select('id, name, home_area, time_zone, setup_done, features').eq('id', companyId).maybeSingle(),
           // The PIN column is never requested
           supabase
@@ -2781,7 +2782,14 @@
           // This company's own drop-off plants and wash bays
           supabase.from('company_places').select('*').eq('company_id', companyId),
           // Map spots for pickup addresses (auto-assign measures how far drivers start from farms)
-          isStaff() ? supabase.from('address_geo').select('address_key, lat, lng, found').eq('company_id', companyId) : Promise.resolve({ data: [], error: null })
+          isStaff() ? supabase.from('address_geo').select('address_key, lat, lng, found').eq('company_id', companyId) : Promise.resolve({ data: [], error: null }),
+          // Weight slips, photos and notes drivers added (drivers only get their own loads')
+          supabase
+            .from('load_attachments')
+            .select('id, load_id, kind, file_path, note, uploaded_by_name, created_at')
+            .eq('company_id', companyId)
+            .gte('created_at', new Date(Date.now() - 1000 * 60 * 60 * 24 * 120).toISOString())
+            .order('created_at', { ascending: true })
         ]);
 
         if (compRes.error) throw compRes.error;
@@ -2794,6 +2802,11 @@
         if (compRes.data) {
           appState.companyName = compRes.data.name || appState.companyName;
           updateCompanyBadgeUI();
+        }
+        if (attachRes && !attachRes.error && Array.isArray(attachRes.data)) {
+          const byLoad = {};
+          attachRes.data.forEach(r => (byLoad[r.load_id] = byLoad[r.load_id] || []).push(r));
+          appState.attachments = byLoad;
         }
         if (geoRes && !geoRes.error && Array.isArray(geoRes.data)) {
           const geo = {};
@@ -6497,7 +6510,7 @@
           </div>
 
           <div class="flex items-center justify-between text-xs pt-1">
-            <span class="font-semibold text-slate-600">${escapeHtml(load.livestock || window.__modMath.defaultLivestock() || 'Livestock')}${(() => { const w = window.__modMath.headWeightInfo(load); return w.text ? ` &bull; <span class="${w.over ? 'text-red-700 font-extrabold' : ''}">${escapeHtml(w.text)}${w.over ? ' &#9888;' : ''}</span>` : ''; })()} &bull; ${escapeHtml(load.miles)} mi</span>
+            <span class="font-semibold text-slate-600">${escapeHtml(load.livestock || window.__modMath.defaultLivestock() || 'Livestock')}${(() => { const w = window.__modMath.headWeightInfo(load); return w.text ? ` &bull; <span class="${w.over ? 'text-red-700 font-extrabold' : ''}">${escapeHtml(w.text)}${w.over ? ' &#9888;' : ''}</span>` : ''; })()} &bull; ${escapeHtml(load.miles)} mi${window.__attach ? window.__attach.badgeHtml(load.id) : ''}</span>
             <span class="font-black text-base text-emerald-800">${loadPayLabel(load, appState.loads)}</span>
           </div>
         </div>
@@ -8301,6 +8314,8 @@
               : ''
           }
 
+          ${window.__attach ? window.__attach.driverCardHtml(load) : ''}
+
           <div class="pt-1">
             ${
               load.completed
@@ -8336,6 +8351,190 @@
     window.__modDriverPortal = {
       renderDriverPrivatePortal
     };
+  </script>
+
+  <!-- ======================================================================= -->
+  <!-- Weight slips, photos and notes on loads (drivers add them from the phone) -->
+  <!-- ======================================================================= -->
+  <script type="module" id="mod-attachments">
+    const { escapeHtml, showToast } = window.__modMath;
+    const { appState, supabase, uiState } = window.__modStore;
+    const KIND_LABEL = { weight_slip: 'Weight slip', photo: 'Photo', note: 'Note' };
+
+    const listFor = loadId => appState.attachments?.[loadId] || [];
+
+    // Shrinks a phone photo (often 4-8 MB) to about 300 KB before uploading
+    async function shrinkImage(file) {
+      if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) return file;
+      try {
+        const img = await createImageBitmap(file);
+        const scale = Math.min(1, 1800 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale);
+        c.height = Math.round(img.height * scale);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
+        return blob ? new File([blob], 'photo.jpg', { type: 'image/jpeg' }) : file;
+      } catch (e) {
+        return file;
+      }
+    }
+
+    function myName() {
+      const drv = appState.drivers.find(d => d.id === uiState.session.driverId);
+      return drv?.name || (appState.memberRole === 'driver' ? 'Driver' : 'Dispatcher');
+    }
+
+    async function addFiles(loadId, kind, files) {
+      const list = [...(files || [])].slice(0, 6);
+      if (!list.length) return;
+      showToast(`Uploading ${list.length} file${list.length === 1 ? '' : 's'}...`, 'info');
+      let ok = 0;
+      for (const f of list) {
+        const file = await shrinkImage(f);
+        const ext = file.type === 'application/pdf' ? 'pdf' : file.type === 'image/png' ? 'png' : /hei[cf]/i.test(file.type) ? 'heic' : 'jpg';
+        const path = `${appState.companyId}/${loadId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const up = await supabase.storage.from('load-files').upload(path, file, { contentType: file.type || 'image/jpeg', upsert: false });
+        if (up.error) {
+          showToast(`Upload failed: ${up.error.message}`, 'error');
+          continue;
+        }
+        const { data, error } = await supabase
+          .from('load_attachments')
+          .insert({ company_id: appState.companyId, load_id: loadId, kind, file_path: path, uploaded_by_name: myName() })
+          .select('id, load_id, kind, file_path, note, uploaded_by_name, created_at')
+          .single();
+        if (error) {
+          showToast(`Upload failed: ${error.message}`, 'error');
+          continue;
+        }
+        (appState.attachments = appState.attachments || {})[loadId] = [...listFor(loadId), data];
+        ok++;
+      }
+      if (ok) showToast(`${ok} ${KIND_LABEL[kind].toLowerCase()}${ok === 1 ? '' : 's'} added.`, 'success');
+      rerender();
+    }
+
+    async function addNote(loadId) {
+      const note = window.prompt('Special details for this load (e.g. 3 dead on arrival, gate code, waited 2 hrs at plant):');
+      if (!note || !note.trim()) return;
+      const { data, error } = await supabase
+        .from('load_attachments')
+        .insert({ company_id: appState.companyId, load_id: loadId, kind: 'note', note: note.trim().slice(0, 2000), uploaded_by_name: myName() })
+        .select('id, load_id, kind, file_path, note, uploaded_by_name, created_at')
+        .single();
+      if (error) return showToast(`Note not saved: ${error.message}`, 'error');
+      (appState.attachments = appState.attachments || {})[loadId] = [...listFor(loadId), data];
+      showToast('Note added. Your dispatcher can see it.', 'success');
+      rerender();
+    }
+
+    async function openFile(path) {
+      const win = window.open('', '_blank');
+      const { data, error } = await supabase.storage.from('load-files').createSignedUrl(path, 60 * 60);
+      if (error || !data?.signedUrl) {
+        if (win) win.close();
+        return showToast('Could not open the file.', 'error');
+      }
+      if (win) win.location.href = data.signedUrl;
+      else window.location.href = data.signedUrl;
+    }
+
+    async function removeItem(id, loadId) {
+      if (!window.confirm('Delete this from the load?')) return;
+      const item = listFor(loadId).find(a => a.id === id);
+      const { error } = await supabase.from('load_attachments').delete().eq('id', id);
+      if (error) return showToast(friendly(error), 'error');
+      if (item?.file_path && window.__modStore.isStaff()) await supabase.storage.from('load-files').remove([item.file_path]);
+      appState.attachments[loadId] = listFor(loadId).filter(a => a.id !== id);
+      rerender();
+    }
+    const friendly = e => e?.message || 'Something went wrong.';
+
+    function rerender() {
+      document.querySelectorAll('[data-attach-box]').forEach(el => (el.innerHTML = itemsHtml(el.dataset.attachBox, true)));
+      if (!document.getElementById('driver-portal-view')?.classList.contains('hidden')) window.__modDriverPortal?.renderDriverPrivatePortal?.();
+      else if (uiState.session.role === 'dispatcher') window.__modDispatcher?.renderDispatcherDashboard?.();
+    }
+
+    function itemsHtml(loadId, canDelete) {
+      const items = listFor(loadId);
+      if (!items.length) return '<p class="text-[11px] text-slate-500">No weight slips, photos or notes yet.</p>';
+      return items
+        .map(a => {
+          const when = new Date(a.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+          const del = canDelete ? `<button type="button" data-id="${escapeHtml(a.id)}" data-load="${escapeHtml(loadId)}" onclick="removeLoadAttachment(this.dataset.id, this.dataset.load)" class="text-[11px] font-bold text-red-600 hover:underline cursor-pointer">Delete</button>` : '';
+          const icon = a.kind === 'weight_slip' ? '&#9878;&#65039;' : a.kind === 'note' ? '&#128221;' : '&#128247;';
+          return `<div class="flex items-start justify-between gap-2 bg-white rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs">
+            <div class="min-w-0">
+              ${
+                a.file_path
+                  ? `<button type="button" data-path="${escapeHtml(a.file_path)}" onclick="openLoadAttachment(this.dataset.path)" class="font-extrabold text-blue-700 hover:underline cursor-pointer">${icon} ${KIND_LABEL[a.kind]}</button>`
+                  : `<span class="font-extrabold text-slate-900">${icon} Note:</span> <span class="text-slate-700">${escapeHtml(a.note || '')}</span>`
+              }
+              <div class="text-[10px] text-slate-500">${escapeHtml(a.uploaded_by_name || '')} &bull; ${escapeHtml(when)}</div>
+            </div>
+            ${del}
+          </div>`;
+        })
+        .join('');
+    }
+
+    // Driver's load card: add weight slips, photos, notes
+    function driverCardHtml(load) {
+      const id = escapeHtml(load.id);
+      return `<div class="bg-slate-50 rounded-xl border border-slate-200 p-3 space-y-2">
+        <div class="text-xs font-black uppercase text-slate-700">&#128206; Weight Slips, Photos &amp; Notes</div>
+        <div class="space-y-1">${itemsHtml(load.id, false)}</div>
+        <div class="grid grid-cols-3 gap-1.5">
+          <label class="text-center bg-white border border-slate-300 rounded-lg py-2 text-[11px] font-extrabold text-slate-800 cursor-pointer">&#9878;&#65039; Weight Slip
+            <input type="file" accept="image/*,application/pdf" capture="environment" class="hidden" data-id="${id}" onchange="addLoadFiles(this.dataset.id, 'weight_slip', this.files); this.value = ''" />
+          </label>
+          <label class="text-center bg-white border border-slate-300 rounded-lg py-2 text-[11px] font-extrabold text-slate-800 cursor-pointer">&#128247; Photo
+            <input type="file" accept="image/*" capture="environment" multiple class="hidden" data-id="${id}" onchange="addLoadFiles(this.dataset.id, 'photo', this.files); this.value = ''" />
+          </label>
+          <button type="button" data-id="${id}" onclick="addLoadNote(this.dataset.id)" class="bg-white border border-slate-300 rounded-lg py-2 text-[11px] font-extrabold text-slate-800 cursor-pointer">&#128221; Note</button>
+        </div>
+      </div>`;
+    }
+
+    // Dispatcher's load card: a small badge
+    function badgeHtml(loadId) {
+      const items = listFor(loadId);
+      if (!items.length) return '';
+      const slips = items.filter(a => a.kind === 'weight_slip').length;
+      return ` &bull; <button type="button" data-id="${escapeHtml(loadId)}" onclick="openLoadModal(this.dataset.id)" class="text-blue-700 font-extrabold hover:underline cursor-pointer" title="Weight slips, photos and notes from the driver">&#128206; ${items.length}${slips ? ` (${slips} slip${slips === 1 ? '' : 's'})` : ''}</button>`;
+    }
+
+    // Load edit window (dispatcher): see and add
+    function fillLoadModal(loadId) {
+      const box = document.getElementById('load-attachments-section');
+      if (!box) return;
+      if (!loadId) {
+        box.classList.add('hidden');
+        return;
+      }
+      box.classList.remove('hidden');
+      box.innerHTML = `<label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">&#128206; Weight Slips, Photos &amp; Notes</label>
+        <div class="space-y-1" data-attach-box="${escapeHtml(loadId)}">${itemsHtml(loadId, true)}</div>
+        <div class="flex gap-2 mt-1.5">
+          <label class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-slate-800 cursor-pointer">+ Weight Slip
+            <input type="file" accept="image/*,application/pdf" class="hidden" data-id="${escapeHtml(loadId)}" onchange="addLoadFiles(this.dataset.id, 'weight_slip', this.files); this.value = ''" />
+          </label>
+          <label class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-slate-800 cursor-pointer">+ Photo
+            <input type="file" accept="image/*,application/pdf" multiple class="hidden" data-id="${escapeHtml(loadId)}" onchange="addLoadFiles(this.dataset.id, 'photo', this.files); this.value = ''" />
+          </label>
+          <button type="button" data-id="${escapeHtml(loadId)}" onclick="addLoadNote(this.dataset.id)" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold text-slate-800 cursor-pointer">+ Note</button>
+        </div>`;
+    }
+
+    window.__attach = { driverCardHtml, badgeHtml, fillLoadModal, listFor };
+    Object.assign(window, {
+      addLoadFiles: addFiles,
+      addLoadNote: addNote,
+      openLoadAttachment: openFile,
+      removeLoadAttachment: removeItem
+    });
   </script>
 
   <!-- ======================================================================= -->
@@ -10367,6 +10566,7 @@
         document.getElementById(id).value = v ?? '';
       };
       document.getElementById('load-modal-title').textContent = existing ? `Edit Move #${existing.moveNumber || ''}` : 'Add Manual Load (Draft)';
+      window.__attach?.fillLoadModal(existing ? existing.id : null);
       document.getElementById('load-modal-delete-btn')?.classList.toggle('hidden', !existing);
       setVal('edit-load-id', existing ? existing.id : '');
       setVal('field-move-number', existing ? existing.moveNumber : '');
