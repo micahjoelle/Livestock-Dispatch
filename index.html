@@ -329,6 +329,7 @@
               &#9888; Unassigned / Overflow Loads
               <span id="menu-overflow-count" class="ml-auto bg-slate-200 text-slate-700 text-[11px] font-black px-2 py-0.5 rounded-full">0</span>
             </button>
+            <button type="button" onclick="closeDispatcherMenu(); openInvoices()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#129534; Invoices</button>
             <button type="button" onclick="closeDispatcherMenu(); jumpToPayroll()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128424; Driver Pay &amp; Print Pay Sheets <span id="menu-pay-past-count" title="Completed loads from earlier weeks that are still unpaid" class="hidden ml-auto bg-red-600 text-white text-[11px] font-black px-2 py-0.5 rounded-full">0</span></button>
             <div class="my-1 border-t border-slate-200"></div>
             <button type="button" onclick="closeDispatcherMenu(); openRosterModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128666; Drivers &amp; Availability</button>
@@ -8566,6 +8567,681 @@
       addLoadNote: addNote,
       openLoadAttachment: openFile,
       removeLoadAttachment: removeItem
+    });
+  </script>
+
+  <!-- ======================================================================= -->
+  <!-- INVOICES: simple invoicing for farmers and plants, priced from load pay -->
+  <!-- ======================================================================= -->
+  <div id="invoices-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[62] flex items-stretch sm:items-center justify-center sm:p-4 no-print">
+    <div class="bg-slate-50 sm:rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl sm:max-h-[94vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-4 py-3 flex items-center justify-between shrink-0">
+        <h3 class="font-extrabold text-lg">&#129534; Invoices</h3>
+        <button type="button" onclick="closeInvoices()" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <div class="flex gap-1 px-3 pt-3 shrink-0 text-sm font-extrabold">
+        <button type="button" data-tab="list" onclick="invTab('list')" class="inv-tab px-3 py-2 rounded-t-xl cursor-pointer">Invoices</button>
+        <button type="button" data-tab="customers" onclick="invTab('customers')" class="inv-tab px-3 py-2 rounded-t-xl cursor-pointer">Customers</button>
+        <button type="button" data-tab="settings" onclick="invTab('settings')" class="inv-tab px-3 py-2 rounded-t-xl cursor-pointer">My Business</button>
+      </div>
+      <div id="inv-body" class="flex-1 overflow-y-auto bg-white border-t border-slate-200 p-3 sm:p-4"></div>
+    </div>
+  </div>
+
+  <script type="module" id="mod-invoices">
+    const { escapeHtml, showToast, effectiveLoadPay, formatDisplayDate, todayLocalIso } = window.__modMath;
+    const { appState, supabase } = window.__modStore;
+
+    let tab = 'list';
+    let filter = 'unpaid';
+    let invoices = [];
+    let customers = [];
+    let billedLoadIds = new Set();
+    let editing = null; // invoice being built/edited: { id?, number, customerId, billTo, issueDate, dueDate, status, notes, taxRate, lines: [...] }
+
+    const money = n => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const round2 = n => Math.round((Number(n) || 0) * 100) / 100;
+    const settings = () => ({ terms: 30, ...(appState.invoiceSettings || {}) });
+    const addDays = (iso, n) => {
+      const [y, m, d] = iso.split('-').map(Number);
+      const dt = new Date(y, m - 1, d + Number(n || 0));
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    };
+    const plain = t => String(t || '').toLowerCase().replace(/[\u2019']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    const fmtDate = iso => (iso ? formatDisplayDate(iso) : '');
+
+    function statusOf(inv) {
+      if (inv.status === 'sent' && inv.due_date && inv.due_date < todayLocalIso()) return 'overdue';
+      return inv.status;
+    }
+    const BADGE = {
+      draft: 'bg-slate-200 text-slate-700',
+      sent: 'bg-blue-100 text-blue-800',
+      overdue: 'bg-red-100 text-red-800',
+      paid: 'bg-emerald-100 text-emerald-800',
+      void: 'bg-slate-100 text-slate-400 line-through'
+    };
+    const LABEL = { draft: 'Draft', sent: 'Sent', overdue: 'Overdue', paid: 'Paid', void: 'Void' };
+
+    async function loadData() {
+      const [inv, cus, lines, comp] = await Promise.all([
+        supabase.from('invoices').select('*').eq('company_id', appState.companyId).order('number', { ascending: false }).limit(500),
+        supabase.from('customers').select('*').eq('company_id', appState.companyId).order('name'),
+        supabase.from('invoice_lines').select('load_id').eq('company_id', appState.companyId).not('load_id', 'is', null),
+        supabase.from('companies').select('invoice_settings').eq('id', appState.companyId).maybeSingle()
+      ]);
+      if (inv.error || cus.error) {
+        showToast((inv.error || cus.error).message, 'error');
+        return false;
+      }
+      invoices = inv.data || [];
+      customers = cus.data || [];
+      billedLoadIds = new Set((lines.data || []).map(r => r.load_id));
+      appState.invoiceSettings = comp.data?.invoice_settings || {};
+      return true;
+    }
+
+    async function openInvoices() {
+      if (!window.__modStore.isStaff()) return;
+      document.getElementById('invoices-modal').classList.remove('hidden');
+      document.getElementById('inv-body').innerHTML = '<p class="text-slate-500 font-semibold">Loading...</p>';
+      if (await loadData()) invTab(tab);
+    }
+    function closeInvoices() {
+      document.getElementById('invoices-modal').classList.add('hidden');
+      editing = null;
+    }
+    function invTab(t) {
+      tab = t;
+      editing = null;
+      document.querySelectorAll('.inv-tab').forEach(b => {
+        const on = b.dataset.tab === t;
+        b.className = `inv-tab px-3 py-2 rounded-t-xl cursor-pointer ${on ? 'bg-white text-haul-navy border border-b-0 border-slate-200' : 'text-slate-500'}`;
+      });
+      if (t === 'list') renderList();
+      else if (t === 'customers') renderCustomers();
+      else renderSettings();
+    }
+
+    // ---------------- Invoice list ----------------
+    function renderList() {
+      const body = document.getElementById('inv-body');
+      const shown = invoices.filter(i => {
+        const st = statusOf(i);
+        return filter === 'all' ? true : filter === 'unpaid' ? ['sent', 'overdue', 'draft'].includes(st) : st === filter;
+      });
+      const owed = invoices.filter(i => ['sent', 'overdue'].includes(statusOf(i))).reduce((s, i) => s + Number(i.total), 0);
+      const late = invoices.filter(i => statusOf(i) === 'overdue').reduce((s, i) => s + Number(i.total), 0);
+      const chip = (f, label) => `<button type="button" onclick="invFilter('${f}')" class="px-3 py-1.5 rounded-full text-xs font-extrabold cursor-pointer ${filter === f ? 'bg-haul-navy text-white' : 'bg-slate-100 text-slate-700'}">${label}</button>`;
+      body.innerHTML = `
+        <div class="grid grid-cols-2 gap-2 mb-3">
+          <div class="rounded-xl border border-slate-200 p-3"><div class="text-[11px] font-extrabold uppercase text-slate-500">Owed to you</div><div class="text-xl font-black text-slate-900">${money(owed)}</div></div>
+          <div class="rounded-xl border ${late ? 'border-red-300 bg-red-50' : 'border-slate-200'} p-3"><div class="text-[11px] font-extrabold uppercase text-slate-500">Overdue</div><div class="text-xl font-black ${late ? 'text-red-700' : 'text-slate-900'}">${money(late)}</div></div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 mb-3">
+          ${chip('unpaid', 'Unpaid')}${chip('overdue', 'Overdue')}${chip('paid', 'Paid')}${chip('all', 'All')}
+          <button type="button" onclick="newInvoice()" class="ml-auto bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm px-4 py-2 rounded-xl cursor-pointer">+ New Invoice</button>
+        </div>
+        <div class="space-y-1.5">
+          ${
+            shown.length
+              ? shown
+                  .map(i => {
+                    const st = statusOf(i);
+                    return `<button type="button" data-id="${escapeHtml(i.id)}" onclick="openInvoice(this.dataset.id)" class="w-full text-left flex items-center justify-between gap-2 rounded-xl border border-slate-200 hover:bg-slate-50 px-3 py-2.5 cursor-pointer">
+                      <span class="min-w-0">
+                        <span class="block font-extrabold text-slate-900 truncate">${escapeHtml(i.bill_to?.name || 'No customer')}</span>
+                        <span class="block text-[11px] text-slate-500">#${i.number} &bull; ${escapeHtml(fmtDate(i.issue_date))}${i.due_date ? ` &bull; due ${escapeHtml(fmtDate(i.due_date))}` : ''}</span>
+                      </span>
+                      <span class="text-right shrink-0">
+                        <span class="block font-black text-slate-900">${money(i.total)}</span>
+                        <span class="inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-full ${BADGE[st]}">${LABEL[st]}</span>
+                      </span>
+                    </button>`;
+                  })
+                  .join('')
+              : '<p class="text-slate-500 font-semibold py-6 text-center">No invoices here yet. Tap + New Invoice.</p>'
+          }
+        </div>`;
+    }
+    function invFilter(f) {
+      filter = f;
+      renderList();
+    }
+
+    // ---------------- Customers ----------------
+    function knownNames() {
+      const farms = new Set();
+      const plants = new Set();
+      appState.loads.forEach(l => {
+        if (l.pickupFarm) farms.add(l.pickupFarm.trim());
+        if (l.destination) plants.add(l.destination.trim());
+      });
+      (window.__modMath.COMPANY_PLANTS || []).forEach(p => plants.add(p.name));
+      return { farms: [...farms].sort(), plants: [...plants].sort() };
+    }
+    function renderCustomers(editId = null) {
+      const body = document.getElementById('inv-body');
+      const c = editId === 'new' ? { id: null, name: '', kind: 'farmer', email: '', phone: '', address: '', match_names: [], terms_days: settings().terms } : customers.find(x => x.id === editId);
+      if (c) {
+        const names = knownNames();
+        body.innerHTML = `
+          <div class="space-y-2 max-w-xl">
+            <div class="font-extrabold text-slate-900">${c.id ? 'Edit customer' : 'New customer'}</div>
+            <input id="cu-name" value="${escapeHtml(c.name)}" placeholder="Name (e.g. Clemens Food Group, John Stauffer)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+            <select id="cu-kind" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold">
+              <option value="farmer" ${c.kind === 'farmer' ? 'selected' : ''}>Farmer (bill for loads picked up at their farm)</option>
+              <option value="plant" ${c.kind === 'plant' ? 'selected' : ''}>Plant / packer (bill for loads delivered there)</option>
+              <option value="other" ${c.kind === 'other' ? 'selected' : ''}>Other (broker, co-op...)</option>
+            </select>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="cu-email" value="${escapeHtml(c.email || '')}" placeholder="Email" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+              <input id="cu-phone" value="${escapeHtml(c.phone || '')}" placeholder="Phone" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+            </div>
+            <textarea id="cu-address" rows="2" placeholder="Billing address" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">${escapeHtml(c.address || '')}</textarea>
+            <label class="flex items-center gap-2 text-xs font-bold text-slate-700">Payment due in <input id="cu-terms" type="number" min="0" value="${escapeHtml(c.terms_days ?? 30)}" class="w-20 rounded-lg border border-slate-300 px-2 py-1 font-bold" /> days</label>
+            <div>
+              <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Farm or plant names on loads that bill to this customer</label>
+              <input id="cu-match" value="${escapeHtml((c.match_names || []).join(', '))}" list="cu-match-list" placeholder="e.g. Stauffer Farm, Jon Stauffer (comma between names)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+              <datalist id="cu-match-list">${[...names.farms, ...names.plants].map(n => `<option value="${escapeHtml(n)}"></option>`).join('')}</datalist>
+              <p class="text-[11px] text-slate-500 mt-1">Their loads are picked for you when you make an invoice. The customer's own name always counts.</p>
+            </div>
+            <div class="flex gap-2 pt-1">
+              <button type="button" onclick="renderInvCustomers()" class="px-4 py-2 rounded-xl border border-slate-300 font-bold text-sm cursor-pointer">Cancel</button>
+              <button type="button" data-id="${escapeHtml(c.id || '')}" onclick="saveCustomer(this.dataset.id)" class="bg-haul-navy text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Save Customer</button>
+              ${c.id ? `<button type="button" data-id="${escapeHtml(c.id)}" onclick="deleteCustomer(this.dataset.id)" class="ml-auto text-xs font-bold text-red-600 hover:underline cursor-pointer">Delete</button>` : ''}
+            </div>
+          </div>`;
+        return;
+      }
+      body.innerHTML = `
+        <div class="flex items-center justify-between mb-3">
+          <span class="text-xs font-bold text-slate-500">${customers.length} customer${customers.length === 1 ? '' : 's'}</span>
+          <button type="button" onclick="renderInvCustomers('new')" class="bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm px-4 py-2 rounded-xl cursor-pointer">+ New Customer</button>
+        </div>
+        <div class="space-y-1.5">
+          ${
+            customers.length
+              ? customers
+                  .map(
+                    c => `<button type="button" data-id="${escapeHtml(c.id)}" onclick="renderInvCustomers(this.dataset.id)" class="w-full text-left rounded-xl border border-slate-200 hover:bg-slate-50 px-3 py-2.5 cursor-pointer">
+                      <span class="block font-extrabold text-slate-900">${escapeHtml(c.name)} <span class="text-[10px] font-bold text-slate-500 uppercase">${escapeHtml(c.kind)}</span></span>
+                      <span class="block text-[11px] text-slate-500">${escapeHtml([c.email, c.phone].filter(Boolean).join(' • ') || 'no contact info')}</span>
+                    </button>`
+                  )
+                  .join('')
+              : '<p class="text-slate-500 font-semibold py-6 text-center">No customers yet. Add the farmers and plants you bill.</p>'
+          }
+        </div>`;
+    }
+    async function saveCustomer(id) {
+      const v = k => document.getElementById(k).value.trim();
+      if (!v('cu-name')) return showToast('Enter the customer name.', 'error');
+      const row = {
+        company_id: appState.companyId,
+        name: v('cu-name'),
+        kind: v('cu-kind'),
+        email: v('cu-email') || null,
+        phone: v('cu-phone') || null,
+        address: v('cu-address') || null,
+        terms_days: Math.max(0, Number(v('cu-terms')) || 0),
+        match_names: v('cu-match').split(',').map(s => s.trim()).filter(Boolean)
+      };
+      const res = id ? await supabase.from('customers').update(row).eq('id', id) : await supabase.from('customers').insert(row);
+      if (res.error) return showToast(res.error.message, 'error');
+      await loadData();
+      showToast('Customer saved.', 'success');
+      renderCustomers();
+    }
+    async function deleteCustomer(id) {
+      if (!window.confirm('Delete this customer? Their invoices stay.')) return;
+      const { error } = await supabase.from('customers').delete().eq('id', id);
+      if (error) return showToast(error.message, 'error');
+      await loadData();
+      renderCustomers();
+    }
+
+    // ---------------- My business (printed on invoices) ----------------
+    function renderSettings() {
+      const s = settings();
+      document.getElementById('inv-body').innerHTML = `
+        <div class="space-y-2 max-w-xl">
+          <p class="text-xs text-slate-600">This prints at the top of every invoice.</p>
+          <input id="is-name" value="${escapeHtml(s.business_name || appState.companyName || '')}" placeholder="Business name" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+          <textarea id="is-address" rows="2" placeholder="Business address" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">${escapeHtml(s.address || '')}</textarea>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="is-phone" value="${escapeHtml(s.phone || '')}" placeholder="Phone" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+            <input id="is-email" value="${escapeHtml(s.email || '')}" placeholder="Email" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold" />
+          </div>
+          <textarea id="is-pay" rows="2" placeholder="How to pay you (e.g. Make checks payable to..., or ACH details)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">${escapeHtml(s.payment_instructions || '')}</textarea>
+          <div class="grid grid-cols-3 gap-2 text-xs font-bold text-slate-700">
+            <label>Payment due (days)<input id="is-terms" type="number" min="0" value="${escapeHtml(s.terms ?? 30)}" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
+            <label>Sales tax %<input id="is-tax" type="number" min="0" step="0.01" value="${escapeHtml(s.tax_rate ?? 0)}" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
+            <label>First invoice #<input id="is-start" type="number" min="1" value="${escapeHtml(s.start_number ?? 1001)}" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
+          </div>
+          <button type="button" onclick="saveInvoiceSettings()" class="bg-haul-navy text-white font-extrabold px-5 py-2 rounded-xl text-sm cursor-pointer">Save</button>
+        </div>`;
+    }
+    async function saveInvoiceSettings() {
+      const v = k => document.getElementById(k).value.trim();
+      const next = {
+        ...settings(),
+        business_name: v('is-name'),
+        address: v('is-address'),
+        phone: v('is-phone'),
+        email: v('is-email'),
+        payment_instructions: v('is-pay'),
+        terms: Math.max(0, Number(v('is-terms')) || 0),
+        tax_rate: Math.max(0, Number(v('is-tax')) || 0),
+        start_number: Math.max(1, Number(v('is-start')) || 1001)
+      };
+      const { error } = await supabase.from('companies').update({ invoice_settings: next }).eq('id', appState.companyId);
+      if (error) return showToast(error.message, 'error');
+      appState.invoiceSettings = next;
+      showToast('Saved.', 'success');
+    }
+
+    // ---------------- Make / edit an invoice ----------------
+    function loadLine(l) {
+      const head = l.headCount ? `${l.headCount} hd` : l.livestock || '';
+      return {
+        load_id: l.id,
+        description: [fmtDate(l.date), l.moveNumber ? `Move #${l.moveNumber}` : '', `${l.pickupFarm || 'Farm'} → ${l.destination || 'drop-off'}`, head, l.miles ? `${l.miles} mi` : '']
+          .filter(Boolean)
+          .join(' · '),
+        qty: 1,
+        rate: round2(effectiveLoadPay(l, appState.loads)),
+        amount: round2(effectiveLoadPay(l, appState.loads))
+      };
+    }
+    // Delivered loads not on any invoice yet, newest first
+    function billableLoads() {
+      const onThis = new Set((editing?.lines || []).map(x => x.load_id).filter(Boolean));
+      return appState.loads
+        .filter(l => (l.completed || l.paidAt) && !billedLoadIds.has(l.id) && !onThis.has(l.id))
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    }
+    function matchesCustomer(l, c) {
+      if (!c) return false;
+      const names = [c.name, ...(c.match_names || [])].map(plain).filter(Boolean);
+      const target = plain(c.kind === 'plant' ? l.destination : c.kind === 'farmer' ? l.pickupFarm : `${l.pickupFarm} ${l.destination}`);
+      return names.some(n => target === n || ` ${target} `.includes(` ${n} `));
+    }
+
+    async function newInvoice() {
+      const { data: number, error } = await supabase.rpc('next_invoice_number');
+      if (error) return showToast(error.message, 'error');
+      const today = todayLocalIso();
+      editing = { id: null, number, customerId: '', billTo: {}, issueDate: today, dueDate: addDays(today, settings().terms), status: 'draft', notes: settings().payment_instructions || '', taxRate: Number(settings().tax_rate) || 0, lines: [] };
+      renderEditor();
+    }
+    async function openInvoice(id) {
+      const inv = invoices.find(i => i.id === id);
+      if (!inv) return;
+      const { data: lines, error } = await supabase.from('invoice_lines').select('*').eq('invoice_id', id).order('sort');
+      if (error) return showToast(error.message, 'error');
+      editing = {
+        id,
+        number: inv.number,
+        customerId: inv.customer_id || '',
+        billTo: inv.bill_to || {},
+        issueDate: inv.issue_date,
+        dueDate: inv.due_date || '',
+        status: inv.status,
+        notes: inv.notes || '',
+        taxRate: Number(inv.tax_rate) || 0,
+        lines: (lines || []).map(x => ({ load_id: x.load_id, description: x.description, qty: Number(x.qty), rate: Number(x.rate), amount: Number(x.amount) })),
+        paidAt: inv.paid_at,
+        locked: inv.status === 'paid' || inv.status === 'void'
+      };
+      renderEditor();
+    }
+    function totals(e = editing) {
+      const subtotal = round2(e.lines.reduce((s, x) => s + round2(x.qty * x.rate), 0));
+      const tax = round2((subtotal * (Number(e.taxRate) || 0)) / 100);
+      return { subtotal, tax, total: round2(subtotal + tax) };
+    }
+
+    function renderEditor() {
+      const e = editing;
+      const body = document.getElementById('inv-body');
+      const t = totals();
+      const st = statusOf({ status: e.status, due_date: e.dueDate });
+      const cust = customers.find(c => c.id === e.customerId);
+      const ro = e.locked ? 'disabled' : '';
+      const candidates = e.locked ? [] : billableLoads();
+      const suggested = candidates.filter(l => matchesCustomer(l, cust));
+      const rest = candidates.filter(l => !matchesCustomer(l, cust));
+      const loadRow = l => `<label class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 text-xs cursor-pointer">
+          <input type="checkbox" class="inv-load-pick" value="${escapeHtml(l.id)}" />
+          <span class="flex-1 min-w-0 truncate">${escapeHtml(loadLine(l).description)}</span>
+          <span class="font-extrabold">${money(effectiveLoadPay(l, appState.loads))}</span>
+        </label>`;
+      body.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <button type="button" onclick="invTab('list')" class="text-sm font-bold text-haul-navy hover:underline cursor-pointer">&larr; All invoices</button>
+          <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full ${BADGE[st]}">${LABEL[st]}</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-[1fr_16rem] gap-4">
+          <div class="space-y-3">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-bold text-slate-600">
+              <label>Invoice #<input id="ie-number" type="number" value="${escapeHtml(e.number)}" ${ro} class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-black text-slate-900" /></label>
+              <label>Date<input id="ie-date" type="date" value="${escapeHtml(e.issueDate)}" ${ro} onchange="invDateChanged()" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
+              <label>Due<input id="ie-due" type="date" value="${escapeHtml(e.dueDate || '')}" ${ro} class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
+              <label>Tax %<input id="ie-tax" type="number" min="0" step="0.01" value="${escapeHtml(e.taxRate)}" ${ro} onchange="invRecalc()" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-bold" /></label>
+            </div>
+            <div>
+              <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Bill to</label>
+              <select id="ie-customer" ${ro} onchange="invPickCustomer(this.value)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold">
+                <option value="">Pick a customer...</option>
+                ${customers.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === e.customerId ? 'selected' : ''}>${escapeHtml(c.name)} (${escapeHtml(c.kind)})</option>`).join('')}
+              </select>
+              ${!customers.length ? `<button type="button" onclick="invTab('customers')" class="mt-1 text-xs font-bold text-haul-navy hover:underline cursor-pointer">+ Add your first customer</button>` : ''}
+              ${e.billTo?.name && !cust ? `<div class="text-xs text-slate-600 mt-1">${escapeHtml(e.billTo.name)}</div>` : ''}
+            </div>
+            <div>
+              <div class="text-xs font-extrabold uppercase text-slate-600 mb-1">Items</div>
+              <div class="space-y-1.5" id="ie-lines">
+                ${
+                  e.lines.length
+                    ? e.lines
+                        .map(
+                          (x, i) => `<div class="grid grid-cols-[1fr_3.5rem_5.5rem_auto] gap-1.5 items-center">
+                            <input value="${escapeHtml(x.description)}" ${ro} data-i="${i}" data-f="description" onchange="invLineEdit(this)" class="min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-semibold" />
+                            <input type="number" step="0.01" value="${escapeHtml(x.qty)}" ${ro} data-i="${i}" data-f="qty" onchange="invLineEdit(this)" title="Quantity" class="rounded-lg border border-slate-300 px-1.5 py-1.5 text-xs font-bold" />
+                            <input type="number" step="0.01" value="${escapeHtml(x.rate)}" ${ro} data-i="${i}" data-f="rate" onchange="invLineEdit(this)" title="Price" class="rounded-lg border border-slate-300 px-1.5 py-1.5 text-xs font-bold" />
+                            ${e.locked ? '' : `<button type="button" data-i="${i}" onclick="invLineRemove(this.dataset.i)" class="text-red-600 font-black px-1.5 cursor-pointer" title="Remove">&times;</button>`}
+                          </div>`
+                        )
+                        .join('')
+                    : '<p class="text-xs text-slate-500">No items yet. Check loads below, or add a line.</p>'
+                }
+              </div>
+              ${e.locked ? '' : `<button type="button" onclick="invLineAdd()" class="mt-1.5 text-xs font-bold text-haul-navy hover:underline cursor-pointer">+ Add a line (fuel surcharge, wait time, wash...)</button>`}
+            </div>
+            ${
+              e.locked
+                ? ''
+                : `<div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                  <div class="flex items-center justify-between mb-1">
+                    <span class="text-xs font-extrabold uppercase text-slate-700">Delivered loads not billed yet</span>
+                    <button type="button" onclick="invAddPicked()" class="bg-haul-navy text-white font-extrabold text-xs px-3 py-1.5 rounded-lg cursor-pointer">Add checked loads</button>
+                  </div>
+                  ${
+                    suggested.length
+                      ? `<div class="text-[11px] font-extrabold text-emerald-800 mt-1 flex items-center justify-between">For ${escapeHtml(cust.name)}<button type="button" onclick="invCheckAll(true)" class="text-haul-navy hover:underline cursor-pointer">check all</button></div>${suggested.map(loadRow).join('')}`
+                      : cust
+                      ? `<p class="text-[11px] text-slate-500">No unbilled loads match ${escapeHtml(cust.name)}. Add their farm or plant names on the Customers tab.</p>`
+                      : ''
+                  }
+                  ${rest.length ? `<details class="mt-1" ${cust ? '' : 'open'}><summary class="text-[11px] font-extrabold text-slate-600 cursor-pointer">${cust ? 'Other loads' : 'All loads'} (${rest.length})</summary><div class="max-h-60 overflow-y-auto">${rest.slice(0, 300).map(loadRow).join('')}</div></details>` : ''}
+                  ${!candidates.length ? '<p class="text-[11px] text-slate-500">Every delivered load is already on an invoice.</p>' : ''}
+                </div>`
+            }
+            <div>
+              <label class="block text-xs font-extrabold uppercase text-slate-600 mb-1">Notes / how to pay</label>
+              <textarea id="ie-notes" rows="2" ${ro} class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">${escapeHtml(e.notes || '')}</textarea>
+            </div>
+          </div>
+          <div class="space-y-2">
+            <div class="rounded-xl border border-slate-200 p-3 text-sm space-y-1">
+              <div class="flex justify-between"><span class="text-slate-600">Subtotal</span><span class="font-bold">${money(t.subtotal)}</span></div>
+              <div class="flex justify-between"><span class="text-slate-600">Tax</span><span class="font-bold">${money(t.tax)}</span></div>
+              <div class="flex justify-between text-lg border-t border-slate-200 pt-1"><span class="font-extrabold">Total</span><span class="font-black">${money(t.total)}</span></div>
+            </div>
+            ${
+              e.locked
+                ? ''
+                : `<button type="button" onclick="invSave()" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-extrabold py-2.5 rounded-xl text-sm cursor-pointer">Save</button>`
+            }
+            <button type="button" onclick="invPrint()" class="w-full bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 font-extrabold py-2.5 rounded-xl text-sm cursor-pointer">&#128424; Print / Save PDF</button>
+            ${e.status === 'draft' || e.status === 'sent' ? `<button type="button" onclick="invSend()" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-extrabold py-2.5 rounded-xl text-sm cursor-pointer">&#9993; ${e.status === 'sent' ? 'Send Again' : 'Send'}</button>` : ''}
+            ${e.id && e.status === 'sent' ? `<button type="button" onclick="invMarkPaid()" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold py-2.5 rounded-xl text-sm cursor-pointer">&#10003; Mark Paid</button>` : ''}
+            ${e.status === 'paid' ? `<div class="text-center text-xs font-bold text-emerald-700">Paid ${escapeHtml(e.paidAt ? new Date(e.paidAt).toLocaleDateString('en-US') : '')}</div><button type="button" onclick="invMarkUnpaid()" class="w-full text-xs font-bold text-slate-600 hover:underline cursor-pointer">Mark unpaid</button>` : ''}
+            ${e.id && e.status !== 'void' && e.status !== 'paid' ? `<button type="button" onclick="invVoid()" class="w-full text-xs font-bold text-red-600 hover:underline cursor-pointer">Void invoice (frees its loads)</button>` : ''}
+            ${e.id && e.status === 'draft' ? `<button type="button" onclick="invDelete()" class="w-full text-xs font-bold text-red-600 hover:underline cursor-pointer">Delete draft</button>` : ''}
+          </div>
+        </div>`;
+    }
+
+    // Keeps what was typed before re-drawing
+    function pullForm() {
+      const e = editing;
+      if (!e || e.locked) return;
+      const v = id => document.getElementById(id)?.value;
+      e.number = Number(v('ie-number')) || e.number;
+      e.issueDate = v('ie-date') || e.issueDate;
+      e.dueDate = v('ie-due') || '';
+      e.taxRate = Number(v('ie-tax')) || 0;
+      e.notes = v('ie-notes') ?? e.notes;
+    }
+    function invRecalc() {
+      pullForm();
+      renderEditor();
+    }
+    function invDateChanged() {
+      pullForm();
+      const cust = customers.find(c => c.id === editing.customerId);
+      editing.dueDate = addDays(editing.issueDate, cust?.terms_days ?? settings().terms);
+      renderEditor();
+    }
+    function invPickCustomer(id) {
+      pullForm();
+      editing.customerId = id;
+      const c = customers.find(x => x.id === id);
+      editing.billTo = c ? { name: c.name, address: c.address || '', email: c.email || '', phone: c.phone || '' } : {};
+      if (c) editing.dueDate = addDays(editing.issueDate, c.terms_days ?? settings().terms);
+      renderEditor();
+    }
+    function invLineEdit(el) {
+      pullForm();
+      const x = editing.lines[Number(el.dataset.i)];
+      if (!x) return;
+      x[el.dataset.f] = el.dataset.f === 'description' ? el.value : Number(el.value) || 0;
+      x.amount = round2(x.qty * x.rate);
+      renderEditor();
+    }
+    function invLineRemove(i) {
+      pullForm();
+      editing.lines.splice(Number(i), 1);
+      renderEditor();
+    }
+    function invLineAdd() {
+      pullForm();
+      editing.lines.push({ load_id: null, description: '', qty: 1, rate: 0, amount: 0 });
+      renderEditor();
+    }
+    function invCheckAll(on) {
+      document.querySelectorAll('.inv-load-pick').forEach((b, i) => {
+        if (i < 500) b.checked = on;
+      });
+    }
+    function invAddPicked() {
+      pullForm();
+      const ids = [...document.querySelectorAll('.inv-load-pick:checked')].map(b => b.value);
+      if (!ids.length) return showToast('Check the loads to bill first.', 'info');
+      // Oldest first on the invoice
+      ids
+        .map(id => appState.loads.find(l => l.id === id))
+        .filter(Boolean)
+        .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
+        .forEach(l => editing.lines.push(loadLine(l)));
+      renderEditor();
+    }
+
+    async function invSave(silent = false) {
+      pullForm();
+      const e = editing;
+      if (!e.customerId && !e.billTo?.name) {
+        showToast('Pick who the invoice is for.', 'error');
+        return false;
+      }
+      if (!e.lines.length) {
+        showToast('Add at least one item.', 'error');
+        return false;
+      }
+      const t = totals();
+      const row = {
+        company_id: appState.companyId,
+        number: e.number,
+        customer_id: e.customerId || null,
+        bill_to: e.billTo,
+        issue_date: e.issueDate,
+        due_date: e.dueDate || null,
+        status: e.status,
+        notes: e.notes || null,
+        tax_rate: e.taxRate,
+        subtotal: t.subtotal,
+        total: t.total,
+        updated_at: new Date().toISOString()
+      };
+      let id = e.id;
+      if (id) {
+        const { error } = await supabase.from('invoices').update(row).eq('id', id);
+        if (error) return showToast(error.message.includes('duplicate') ? `Invoice #${e.number} is already used.` : error.message, 'error'), false;
+        const del = await supabase.from('invoice_lines').delete().eq('invoice_id', id);
+        if (del.error) return showToast(del.error.message, 'error'), false;
+      } else {
+        const { data, error } = await supabase.from('invoices').insert(row).select('id').single();
+        if (error) return showToast(error.message.includes('duplicate') ? `Invoice #${e.number} is already used.` : error.message, 'error'), false;
+        id = data.id;
+        e.id = id;
+      }
+      const lines = e.lines.map((x, i) => ({ invoice_id: id, company_id: appState.companyId, load_id: x.load_id || null, description: x.description, qty: x.qty, rate: x.rate, amount: round2(x.qty * x.rate), sort: i }));
+      const ins = await supabase.from('invoice_lines').insert(lines);
+      if (ins.error) {
+        showToast(ins.error.message.includes('one_bill_per_load') ? 'One of these loads is already on another invoice.' : ins.error.message, 'error');
+        return false;
+      }
+      await loadData();
+      if (!silent) showToast(`Invoice #${e.number} saved.`, 'success');
+      renderEditor();
+      return true;
+    }
+
+    async function setStatus(status, extra = {}) {
+      const { error } = await supabase.from('invoices').update({ status, updated_at: new Date().toISOString(), ...extra }).eq('id', editing.id);
+      if (error) return showToast(error.message, 'error'), false;
+      await loadData();
+      await openInvoice(editing.id);
+      return true;
+    }
+    async function invMarkPaid() {
+      if (await setStatus('paid', { paid_at: new Date().toISOString() })) showToast('Marked paid.', 'success');
+    }
+    async function invMarkUnpaid() {
+      if (await setStatus('sent', { paid_at: null })) showToast('Marked unpaid.', 'success');
+    }
+    async function invVoid() {
+      if (!window.confirm(`Void invoice #${editing.number}? Its loads can be billed again.`)) return;
+      const { error } = await supabase.rpc('void_invoice', { p_invoice: editing.id });
+      if (error) return showToast(error.message, 'error');
+      await loadData();
+      await openInvoice(editing.id);
+      showToast('Invoice voided.', 'success');
+    }
+    async function invDelete() {
+      if (!window.confirm(`Delete draft #${editing.number}?`)) return;
+      const { error } = await supabase.from('invoices').delete().eq('id', editing.id);
+      if (error) return showToast(error.message, 'error');
+      await loadData();
+      invTab('list');
+    }
+
+    // Printable invoice (opens in its own window: print or Save as PDF)
+    function invoiceHtml() {
+      const e = editing;
+      const s = settings();
+      const t = totals();
+      const st = statusOf({ status: e.status, due_date: e.dueDate });
+      const esc = escapeHtml;
+      const br = x => esc(x || '').replace(/\n/g, '<br>');
+      return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Invoice ${esc(e.number)} - ${esc(s.business_name || appState.companyName || '')}</title>
+        <style>
+          body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#0f172a;margin:0;padding:32px;font-size:13px}
+          .top{display:flex;justify-content:space-between;gap:24px;align-items:flex-start}
+          h1{font-size:30px;margin:0 0 4px;letter-spacing:.04em;color:#0f2a4a}
+          .muted{color:#64748b}.biz{font-weight:800;font-size:16px}
+          .box{margin-top:24px;display:flex;justify-content:space-between;gap:24px}
+          table{width:100%;border-collapse:collapse;margin-top:24px}
+          th{text-align:left;background:#0f2a4a;color:#fff;padding:8px;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+          td{padding:8px;border-bottom:1px solid #e2e8f0;vertical-align:top}
+          .r{text-align:right;white-space:nowrap}
+          .tot{margin-left:auto;width:260px;margin-top:12px}.tot div{display:flex;justify-content:space-between;padding:4px 0}
+          .grand{font-size:18px;font-weight:900;border-top:2px solid #0f2a4a;padding-top:6px!important}
+          .notes{margin-top:28px;white-space:normal}
+          .stamp{display:inline-block;border:3px solid #047857;color:#047857;font-weight:900;font-size:22px;padding:4px 14px;transform:rotate(-6deg);border-radius:6px}
+          @media print{body{padding:0}}
+        </style></head><body>
+        <div class="top">
+          <div><div class="biz">${esc(s.business_name || appState.companyName || '')}</div><div class="muted">${br(s.address)}</div><div class="muted">${esc([s.phone, s.email].filter(Boolean).join(' • '))}</div></div>
+          <div style="text-align:right"><h1>INVOICE</h1><div><b>#${esc(e.number)}</b></div><div class="muted">Date: ${esc(fmtDate(e.issueDate))}</div>${e.dueDate ? `<div class="muted">Due: ${esc(fmtDate(e.dueDate))}</div>` : ''}${st === 'paid' ? '<div style="margin-top:8px"><span class="stamp">PAID</span></div>' : ''}</div>
+        </div>
+        <div class="box"><div><div class="muted" style="font-size:11px;font-weight:800;text-transform:uppercase">Bill to</div><div style="font-weight:800">${esc(e.billTo?.name || '')}</div><div class="muted">${br(e.billTo?.address)}</div><div class="muted">${esc([e.billTo?.phone, e.billTo?.email].filter(Boolean).join(' • '))}</div></div></div>
+        <table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>
+          ${e.lines.map(x => `<tr><td>${esc(x.description)}</td><td class="r">${esc(x.qty)}</td><td class="r">${money(x.rate)}</td><td class="r">${money(round2(x.qty * x.rate))}</td></tr>`).join('')}
+        </tbody></table>
+        <div class="tot"><div><span class="muted">Subtotal</span><span>${money(t.subtotal)}</span></div>${t.tax ? `<div><span class="muted">Tax (${esc(e.taxRate)}%)</span><span>${money(t.tax)}</span></div>` : ''}<div class="grand"><span>Total${st === 'paid' ? ' (paid)' : ' due'}</span><span>${money(t.total)}</span></div></div>
+        ${e.notes ? `<div class="notes"><div class="muted" style="font-size:11px;font-weight:800;text-transform:uppercase">Notes</div>${br(e.notes)}</div>` : ''}
+        <script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script>
+      </body></html>`;
+    }
+    async function invPrint() {
+      if (!editing.locked && !(await invSave(true))) return;
+      const w = window.open('', '_blank');
+      if (!w) return showToast('Allow pop-ups to print the invoice.', 'error');
+      w.document.open();
+      w.document.write(invoiceHtml());
+      w.document.close();
+    }
+    // Email: opens the dispatcher's mail app with the invoice summary; attach the saved PDF
+    async function invSend() {
+      if (!(await invSave(true))) return;
+      const e = editing;
+      const s = settings();
+      const t = totals();
+      const lines = e.lines.map(x => `• ${x.description}: ${money(round2(x.qty * x.rate))}`).join('\n');
+      const bodyText = `Hello ${e.billTo?.name || ''},\n\nHere is invoice #${e.number} from ${s.business_name || appState.companyName} for ${money(t.total)}${e.dueDate ? `, due ${fmtDate(e.dueDate)}` : ''}.\n\n${lines}\n\nTotal: ${money(t.total)}\n${e.notes ? `\n${e.notes}\n` : ''}\nThank you!\n${s.business_name || appState.companyName}${s.phone ? `\n${s.phone}` : ''}`;
+      const subject = `Invoice #${e.number} from ${s.business_name || appState.companyName}`;
+      if (navigator.share && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+        try {
+          await navigator.share({ title: subject, text: bodyText });
+        } catch (err) {
+          return;
+        }
+      } else {
+        window.location.href = `mailto:${encodeURIComponent(e.billTo?.email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyText)}`;
+      }
+      if (e.status === 'draft') await setStatus('sent', { sent_at: new Date().toISOString() });
+      showToast('Marked as sent. Tip: Print / Save PDF to attach a copy.', 'success');
+    }
+
+    Object.assign(window, {
+      openInvoices,
+      closeInvoices,
+      invTab,
+      invFilter,
+      newInvoice,
+      openInvoice,
+      renderInvCustomers: renderCustomers,
+      saveCustomer,
+      deleteCustomer,
+      saveInvoiceSettings,
+      invRecalc,
+      invDateChanged,
+      invPickCustomer,
+      invLineEdit,
+      invLineRemove,
+      invLineAdd,
+      invCheckAll,
+      invAddPicked,
+      invSave: () => invSave(false),
+      invPrint,
+      invSend,
+      invMarkPaid,
+      invMarkUnpaid,
+      invVoid,
+      invDelete
     });
   </script>
 
