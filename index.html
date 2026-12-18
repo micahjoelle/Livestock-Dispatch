@@ -2434,7 +2434,11 @@
         standing_note: String(drv.standingNote || '').trim() || null,
         one_load_per_day: Boolean(drv.oneLoadPerDay),
         local_only: Boolean(drv.localOnly),
-        backup_only: Boolean(drv.backupOnly)
+        backup_only: Boolean(drv.backupOnly),
+        // Where the driver starts the day (dispatchers only; drivers' phones never get these)
+        ...(drv.startAddress !== undefined
+          ? { start_address: String(drv.startAddress || '').trim() || null, start_lat: drv.startLat ?? null, start_lng: drv.startLng ?? null }
+          : {})
       };
     }
 
@@ -2454,6 +2458,9 @@
         oneLoadPerDay: Boolean(row.one_load_per_day),
         localOnly: Boolean(row.local_only),
         backupOnly: Boolean(row.backup_only), // backup driver: auto-assign never gives them loads
+        startAddress: row.start_address === undefined ? undefined : row.start_address || '',
+        startLat: row.start_lat ?? null,
+        startLng: row.start_lng ?? null,
         addedAt: row.created_at || null // when the driver was added (mid-week drivers aren't caught up)
       };
     }
@@ -2722,12 +2729,15 @@
       const seq = ++fetchSeq;
 
       try {
-        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes, timeOffRes, farmDispNoteRes, placesRes] = await Promise.all([
+        const [compRes, drvRes, loadRes, rateRes, farmLocRes, weekStatRes, farmNoteRes, paySetRes, timeOffRes, farmDispNoteRes, placesRes, geoRes] = await Promise.all([
           supabase.from('companies').select('id, name, home_area, time_zone, setup_done, features').eq('id', companyId).maybeSingle(),
           // The PIN column is never requested
           supabase
             .from('drivers')
-            .select('id, company_id, name, phone, email, days_off, avoid_night, cutoff_time, pay_type, pay_value, standing_note, one_load_per_day, local_only, backup_only, created_at')
+            .select(
+              'id, company_id, name, phone, email, days_off, avoid_night, cutoff_time, pay_type, pay_value, standing_note, one_load_per_day, local_only, backup_only, created_at' +
+                (isStaff() ? ', start_address, start_lat, start_lng' : '')
+            )
             .eq('company_id', companyId)
             .order('created_at', { ascending: true }),
           // Everything not yet paid, plus paid loads from the last 8 weeks. Older paid
@@ -2769,7 +2779,9 @@
             ? supabase.from('farm_dispatch_notes').select('farm_key, farm_name, note').eq('company_id', companyId)
             : Promise.resolve({ data: null, error: null }),
           // This company's own drop-off plants and wash bays
-          supabase.from('company_places').select('*').eq('company_id', companyId)
+          supabase.from('company_places').select('*').eq('company_id', companyId),
+          // Map spots for pickup addresses (auto-assign measures how far drivers start from farms)
+          isStaff() ? supabase.from('address_geo').select('address_key, lat, lng, found').eq('company_id', companyId) : Promise.resolve({ data: [], error: null })
         ]);
 
         if (compRes.error) throw compRes.error;
@@ -2782,6 +2794,11 @@
         if (compRes.data) {
           appState.companyName = compRes.data.name || appState.companyName;
           updateCompanyBadgeUI();
+        }
+        if (geoRes && !geoRes.error && Array.isArray(geoRes.data)) {
+          const geo = {};
+          geoRes.data.forEach(r => (geo[r.address_key] = r.found ? { lat: r.lat, lng: r.lng } : { missing: true }));
+          appState.addressGeo = geo;
         }
         if (placesRes && !placesRes.error) {
           window.__modMath.setCompanyPlaces(placesRes.data || [], compRes.data || {});
@@ -3391,6 +3408,56 @@
     const loadsOfDriver = driverId =>
       IDX ? [...(IDX.get(driverId) || [])].sort((a, b) => IDX_POS.get(a) - IDX_POS.get(b)) : appState.loads.filter(l => l.driverId === driverId);
 
+    // ---------------------------------------------------------------------------
+    // Where drivers start the day. For a driver's first load of the day, the drive
+    // from their home or truck yard to the farm counts a little: pay and runs stay
+    // fair first, but between close choices the nearer driver gets the load, and
+    // nobody is sent far when a closer driver has time.
+    // ---------------------------------------------------------------------------
+    const PIN_RE = /^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/;
+    const EXTRA_MILES_PER_STEP = 25; // every 25 extra miles of empty driving...
+    const COST_PER_STEP = 0.4; // ...counts as 0.4 of a run
+    function pickupPoint(load) {
+      const pin = String(load.pickupAddress || '').match(PIN_RE);
+      if (pin) return { lat: Number(pin[1]), lng: Number(pin[2]) };
+      const key = window.__modStore.normalizeFarmKey?.(load.pickupFarm);
+      const f = key ? appState.farmLocations?.[key] : null;
+      if (f && f.lat != null && f.lng != null && Number.isFinite(Number(f.lat))) return { lat: Number(f.lat), lng: Number(f.lng) };
+      const g = appState.addressGeo?.[addressGeoKey(load.pickupAddress)];
+      if (g && g.lat != null && g.lng != null) return { lat: Number(g.lat), lng: Number(g.lng) };
+      return null;
+    }
+    const addressGeoKey = a => String(a || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    // Rough road miles (straight line plus 20%)
+    function roadMilesBetween(a, b) {
+      const R = 3958.8;
+      const toRad = d => (d * Math.PI) / 180;
+      const dLat = toRad(b.lat - a.lat);
+      const dLng = toRad(b.lng - a.lng);
+      const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(h)) * 1.2;
+    }
+    // drivers: eligible drivers for this load. Returns Map driverId -> extra cost
+    function startDistanceCosts(drivers, group) {
+      const out = new Map();
+      const load = group[0];
+      const p = pickupPoint(load);
+      if (!p) return out;
+      const ids = new Set(group.map(l => l.id));
+      const dist = [];
+      drivers.forEach(drv => {
+        if (drv.startLat == null || drv.startLng == null) return;
+        // Already has a load that day: they come from a wash bay, not from home
+        const busy = loadsOfDriver(drv.id).some(l => l.driverId === drv.id && l.date === load.date && !ids.has(l.id) && !isSplitPartner(l, load));
+        if (busy) return;
+        dist.push([drv.id, roadMilesBetween({ lat: Number(drv.startLat), lng: Number(drv.startLng) }, p)]);
+      });
+      if (dist.length < 2) return out;
+      const nearest = Math.min(...dist.map(d => d[1]));
+      dist.forEach(([id, miles]) => out.set(id, (COST_PER_STEP * Math.max(0, miles - nearest)) / EXTRA_MILES_PER_STEP));
+      return out;
+    }
+
     // Typical pay per mile for a week (with any loads still being assigned)
     function weekBaseline(mondayIso, extraTrailers = []) {
       const week = appState.loads.filter(l => weekStartOf(l.date) === mondayIso);
@@ -3787,7 +3854,7 @@
 
         const baseline = baselineFor(weekStartOf(primary.date));
         // Backup drivers (shop staff, etc.) only get loads placed by hand
-        const rankedDrivers = appState.drivers
+        const eligible = appState.drivers
           .filter(d => !d.backupOnly)
           .map(drv => {
             const drvLoads = loadsOfDriver(drv.id).filter(l => l.driverId === drv.id && !l.paidAt);
@@ -3796,8 +3863,10 @@
             const totalPay = sumLoadPay(drvLoads, appState.loads);
             return { drv, check, cost, totalPay };
           })
-          .filter(entry => entry.check.ok)
-          .sort((a, b) => a.cost - b.cost || a.totalPay - b.totalPay);
+          .filter(entry => entry.check.ok);
+        const farCost = startDistanceCosts(eligible.map(e => e.drv), group);
+        eligible.forEach(e => (e.cost += farCost.get(e.drv.id) || 0));
+        const rankedDrivers = eligible.sort((a, b) => a.cost - b.cost || a.totalPay - b.totalPay);
 
         const chosenDriverId = rankedDrivers.length > 0 ? rankedDrivers[0].drv.id : OVERFLOW;
         group.forEach(item => {
@@ -3872,10 +3941,11 @@
       const bestHome = (g, skipId = null) => {
         const t = trailersOf(g)[0] || { pay: 0, miles: 0, date: g[0].date };
         const base = baselineFor(weekStartOf(g[0].date));
+        const able = autoDrivers.filter(drv => drv.id !== skipId && canTake(drv, g));
+        const farCost = startDistanceCosts(able, g);
         let best = null;
-        autoDrivers.forEach(drv => {
-          if (drv.id === skipId || !canTake(drv, g)) return;
-          const cost = fairnessCost(drv.id, { ...t, date: g[0].date }, base);
+        able.forEach(drv => {
+          const cost = fairnessCost(drv.id, { ...t, date: g[0].date }, base) + (farCost.get(drv.id) || 0);
           if (!best || cost < best.cost) best = { drv, cost };
         });
         return best ? best.drv : null;
@@ -4564,6 +4634,48 @@
         toll: { mi: toll.miles, min: toll.minutes, truckToll: truckToll === null ? null : Math.round(truckToll * 100) / 100, hasTolls: toll.hasTolls },
         free: { mi: free.miles, min: free.minutes }
       };
+    }
+
+    // Dispatcher side: finds farm addresses on the map (once each) so auto-assign can
+    // see how far each driver starts from the farm. Runs quietly in the background.
+    let geoQueueRunning = false;
+    export async function fillMissingAddressGeo() {
+      if (geoQueueRunning || !window.__modStore.isStaff()) return;
+      if (!appState.drivers.some(d => d.startLat != null)) return; // nobody has a start spot: nothing to measure
+      geoQueueRunning = true;
+      try {
+        const geo = (appState.addressGeo = appState.addressGeo || {});
+        const keyOf = a => String(a || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const todo = [
+          ...new Set(
+            appState.loads
+              .filter(l => !l.completed && !l.paidAt && l.pickupAddress && !/^\s*-?\d{1,2}\.\d+\s*,/.test(l.pickupAddress))
+              .map(l => l.pickupAddress.trim())
+          )
+        ].filter(a => !geo[keyOf(a)]);
+        for (const address of todo.slice(0, 60)) {
+          let lat = null;
+          let lng = null;
+          try {
+            const res = await callGoogleProxy({ action: 'places', query: address, max: 1 });
+            if (res.status === 403) break; // place search not turned on yet
+            const loc = res.ok ? (await res.json()).places?.[0]?.location : null;
+            if (loc) {
+              lat = loc.latitude;
+              lng = loc.longitude;
+            }
+          } catch (e) {
+            break;
+          }
+          const key = keyOf(address);
+          geo[key] = lat != null ? { lat, lng } : { missing: true };
+          await window.__modStore.supabase
+            .from('address_geo')
+            .upsert({ company_id: appState.companyId, address_key: key, lat, lng, found: lat != null, updated_at: new Date().toISOString() }, { onConflict: 'company_id,address_key' });
+        }
+      } finally {
+        geoQueueRunning = false;
+      }
     }
 
     // Dispatcher side: works out the toll / no-toll routes for open loads that don't have them yet,
@@ -5657,7 +5769,8 @@
       getDrivingMiles,
       resolveDropOff,
       prepareTurnaroundTimes,
-      fillMissingRouteOptions
+      fillMissingRouteOptions,
+      fillMissingAddressGeo
     };
   </script>
 
@@ -10873,6 +10986,11 @@
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-100">
+            <span class="font-extrabold text-slate-700" title="Home, or where the truck is parked. Auto-assign gives the first load of the day to closer drivers when pay stays fair.">&#127968; Starts from:</span>
+            <input type="text" data-id="${id}" value="${escapeHtml(drv.startAddress || '')}" placeholder="Home or truck yard address" onchange="updateDriverStart(this.dataset.id, this.value)" class="flex-1 min-w-[12rem] rounded-lg border border-slate-300 px-2 py-1 font-semibold" />
+            <span class="text-[11px] font-bold ${drv.startLat != null ? 'text-emerald-700' : 'text-slate-400'}">${drv.startLat != null ? '&#10003; on map' : drv.startAddress ? 'not found on map yet' : ''}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-100">
             <span class="font-extrabold text-slate-700">&#128176; How they're paid:</span>
             <select data-id="${id}" onchange="updateDriverPay(this.dataset.id, this.value, null)" class="rounded-lg border border-slate-300 bg-white px-2 py-1 font-bold">
               <option value="hidden" ${drv.payType === 'percent' || drv.payType === 'deduction' ? '' : 'selected'}>Hourly (pay hidden from driver)</option>
@@ -10897,6 +11015,41 @@
         `;
         container.appendChild(card);
       });
+    }
+
+    // Where a driver starts the day; found on the map so auto-assign can measure the drive
+    async function updateDriverStart(driverId, address) {
+      if (!requireDispatcher()) return;
+      const drv = appState.drivers.find(d => d.id === driverId);
+      if (!drv) return;
+      const text = String(address || '').trim();
+      drv.startAddress = text;
+      drv.startLat = null;
+      drv.startLng = null;
+      if (text) {
+        const pin = text.match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
+        if (pin) {
+          drv.startLat = Number(pin[1]);
+          drv.startLng = Number(pin[2]);
+        } else {
+          try {
+            const res = await window.__modExtractor.callGoogleProxy({ action: 'places', query: text, max: 1 });
+            const body = await res.json().catch(() => ({}));
+            const loc = res.ok ? body.places?.[0]?.location : null;
+            if (loc) {
+              drv.startLat = loc.latitude;
+              drv.startLng = loc.longitude;
+            }
+          } catch (e) {}
+        }
+      }
+      if (await saveDrivers([drv])) {
+        showToast(
+          !text ? `Start location cleared for ${drv.name}.` : drv.startLat != null ? `${drv.name} starts from ${text}.` : `Saved, but Google couldn't find that address on the map yet. Try a fuller address, or "lat, lng".`,
+          !text || drv.startLat != null ? 'success' : 'info'
+        );
+      }
+      renderRosterDriversList();
     }
 
     async function addDriverFromModal() {
@@ -11758,6 +11911,7 @@
       toggleDriverNightRule,
       updateDriverCutoff,
       updateDriverPay,
+      updateDriverStart,
       copyDriverInviteLink,
       copyCompanyInviteLink,
       markLoadReviewed,
@@ -12015,7 +12169,10 @@
 
     // Dispatcher side: work out toll / no-toll routes for new loads in the background
     const kickRouteOptions = () => {
-      if (uiState.session.role === 'dispatcher') setTimeout(() => window.__modExtractor?.fillMissingRouteOptions?.(), 1500);
+      if (uiState.session.role === 'dispatcher') {
+        setTimeout(() => window.__modExtractor?.fillMissingRouteOptions?.(), 1500);
+        setTimeout(() => window.__modExtractor?.fillMissingAddressGeo?.(), 4000);
+      }
     };
     window.__kickRouteOptions = kickRouteOptions;
     setInterval(kickRouteOptions, 5 * 60 * 1000);
