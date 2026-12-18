@@ -590,6 +590,7 @@
   <!-- VIEW 2: DISPATCHER DASHBOARD                                            -->
   <!-- ======================================================================= -->
   <main id="dispatcher-view" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
+    <div id="billing-banner" class="hidden no-print"></div>
 
     <!-- Original PDF Reader Drawer (Collapsible) -->
     <div class="panel-overlay" onclick="if (event.target === this) closeMenuPanels()">
@@ -1235,6 +1236,12 @@
           </div>
         </div>
 
+        <div id="billing-box" class="hidden bg-amber-50/60 p-3.5 rounded-xl border border-amber-200 space-y-2">
+          <span class="block text-xs font-extrabold uppercase text-amber-900">Subscription</span>
+          <div id="billing-box-body" class="text-xs text-slate-700 space-y-1"></div>
+          <div id="billing-box-actions" class="flex gap-2"></div>
+        </div>
+
         <div id="team-box" class="hidden bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
           <div class="flex items-center justify-between">
             <span class="text-xs font-extrabold uppercase text-slate-700">Dispatchers</span>
@@ -1317,6 +1324,17 @@
           <button type="submit" id="delete-account-btn" class="flex-1 bg-red-700 hover:bg-red-800 text-white font-extrabold py-3 rounded-xl cursor-pointer">Delete Forever</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Subscription needed: the free month is over and no card is on file -->
+  <div id="billing-lock" class="hidden fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-[64] flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-6 space-y-4 text-center">
+      <div class="text-4xl">&#128666;</div>
+      <h3 class="font-extrabold text-xl text-slate-900">Your free month is over</h3>
+      <p id="billing-lock-text" class="text-sm text-slate-600"></p>
+      <div id="billing-lock-actions" class="space-y-2"></div>
+      <p class="text-[11px] text-slate-500">Drivers can still see the loads already pushed to their phones. Your loads and pay records are safe.</p>
     </div>
   </div>
 
@@ -2903,7 +2921,19 @@
       return runWrite('driver', async companyId => {
         const { error } = await supabase.from('drivers').upsert(list.map(d => mapDriverToDbRow(d, companyId)), { onConflict: 'id' });
         if (error) throw error;
+      }).then(ok => {
+        if (ok) syncBillingDriverCount();
+        return ok;
       });
+    }
+
+    // Keeps the $25/driver line of the company's subscription matching the roster
+    let billingSyncTimer = null;
+    export function syncBillingDriverCount() {
+      clearTimeout(billingSyncTimer);
+      billingSyncTimer = setTimeout(() => {
+        supabase.functions.invoke('billing', { body: { action: 'sync' } }).catch(() => {});
+      }, 3000);
     }
 
     // Day off / back-by requests. Drivers save their own; dispatchers can too.
@@ -2929,6 +2959,9 @@
       return runWrite('driver removal', async companyId => {
         const { error } = await supabase.from('drivers').delete().eq('company_id', companyId).eq('id', driverId);
         if (error) throw error;
+      }).then(ok => {
+        if (ok) syncBillingDriverCount();
+        return ok;
       });
     }
 
@@ -9160,6 +9193,7 @@
         dispHeader.classList.remove('hidden');
         dispHeader.classList.add('flex');
         renderDispatcherDashboard();
+        refreshBilling().then(() => handleBillingReturn());
         // A new company picks its plants and wash bays the first time the owner opens the board
         if (appState.companySetupDone === false && appState.memberRole === 'owner' && !setupPromptShown) {
           setupPromptShown = true;
@@ -9174,6 +9208,7 @@
         document.getElementById('login-view').classList.remove('hidden');
       }
       updateAdminSwitchButtons();
+      renderBillingUI();
     }
 
     async function refreshActiveView() {
@@ -10962,6 +10997,18 @@
                 <span class="text-[10px] font-bold text-slate-500 shrink-0">Joined ${escapeHtml(fmt(c.created_at))}</span>
               </div>
               <div class="text-[11px] text-slate-600 truncate">${escapeHtml(c.owner_email || 'no owner email')}</div>
+              ${isMine ? '' : `<div class="flex items-center justify-between gap-2 text-[11px] font-bold">
+                <span class="${c.billing_exempt ? 'text-slate-500' : c.billing_status === 'active' ? 'text-emerald-700' : c.billing_status === 'trialing' ? 'text-amber-700' : 'text-red-700'}">${
+                  c.billing_exempt
+                    ? 'Free (not billed)'
+                    : c.billing_status === 'active'
+                    ? `Paying $${99 + 25 * (Number(c.billable_drivers) || 0)}/mo`
+                    : c.billing_status === 'trialing'
+                    ? `Free trial until ${escapeHtml(fmt(c.trial_ends_at))}`
+                    : `Not paid (${escapeHtml(c.billing_status || 'no subscription')})`
+                }</span>
+                <button type="button" data-id="${escapeHtml(c.company_id)}" data-exempt="${c.billing_exempt ? '0' : '1'}" onclick="setCompanyBillingExempt(this.dataset.id, this.dataset.exempt === '1')" class="text-[11px] font-extrabold text-slate-600 hover:underline cursor-pointer">${c.billing_exempt ? 'Bill normally' : 'Make free'}</button>
+              </div>`}
               <div class="flex items-center justify-between gap-2">
                 <div class="text-[11px] font-semibold text-slate-500">
                   ${Number(c.driver_count) || 0} driver${Number(c.driver_count) === 1 ? '' : 's'} &bull; ${Number(c.load_count) || 0} load${Number(c.load_count) === 1 ? '' : 's'} &bull; ${how}
@@ -11253,6 +11300,112 @@
         .join('');
     }
 
+
+    // ---------------------------------------------------------------------------
+    // Subscription: 30 days free, then $99/month + $25 per driver (Stripe)
+    // ---------------------------------------------------------------------------
+    const PRICE_BASE = 99;
+    const PRICE_PER_DRIVER = 25;
+    let billingInfo = null;
+    async function refreshBilling() {
+      const { data, error } = await supabase.rpc('get_my_billing');
+      billingInfo = !error && Array.isArray(data) ? data[0] || null : null;
+      renderBillingUI();
+      return billingInfo;
+    }
+    const daysLeft = iso => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000));
+    const monthlyTotal = n => PRICE_BASE + PRICE_PER_DRIVER * (Number(n) || 0);
+    function billingButtons(b, small = false) {
+      if (appState.memberRole !== 'owner') return '<p class="text-xs font-bold text-slate-600">Ask your company owner to add a card.</p>';
+      const cls = small ? 'text-xs px-3 py-1.5' : 'w-full text-sm py-3';
+      return b?.has_card
+        ? `<button type="button" onclick="openBillingPortal()" class="${cls} bg-slate-800 hover:bg-slate-900 text-white font-extrabold rounded-xl cursor-pointer">Manage Billing</button>`
+        : `<button type="button" onclick="startBillingCheckout()" class="${cls} bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold rounded-xl cursor-pointer">Add Card</button>`;
+    }
+    function renderBillingUI() {
+      const b = billingInfo;
+      const banner = document.getElementById('billing-banner');
+      const lock = document.getElementById('billing-lock');
+      const box = document.getElementById('billing-box');
+      const onBoard = uiState.session.role === 'dispatcher';
+      if (!b || b.exempt) {
+        banner?.classList.add('hidden');
+        lock?.classList.add('hidden');
+        box?.classList.add('hidden');
+        return;
+      }
+      const left = daysLeft(b.trial_ends_at);
+      const price = `$${PRICE_BASE} + $${PRICE_PER_DRIVER} &times; ${b.driver_count} driver${b.driver_count === 1 ? '' : 's'} = <strong>$${monthlyTotal(b.driver_count).toLocaleString('en-US')}/month</strong>`;
+      // Settings box
+      if (box) {
+        box.classList.remove('hidden');
+        const status =
+          b.status === 'active' ? 'Active' :
+          b.status === 'past_due' ? '<span class="text-red-700 font-extrabold">Payment failed: update your card</span>' :
+          b.status === 'trialing' ? (b.has_card ? `Free trial, card on file. First charge in ${left} day${left === 1 ? '' : 's'}.` : `Free trial: ${left} day${left === 1 ? '' : 's'} left`) :
+          '<span class="text-red-700 font-extrabold">Not active</span>';
+        document.getElementById('billing-box-body').innerHTML = `<div>${status}</div><div>${price}</div>${b.current_period_end && b.status === 'active' ? `<div>Next bill: ${escapeHtml(new Date(b.current_period_end).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }))}</div>` : ''}<div class="text-[11px] text-slate-500">Backup-only drivers aren't counted.</div>`;
+        document.getElementById('billing-box-actions').innerHTML = billingButtons(b, true);
+      }
+      // Lock the board when the trial is over and nothing is paid
+      if (lock) {
+        const locked = onBoard && !b.can_use;
+        lock.classList.toggle('hidden', !locked);
+        if (locked) {
+          document.getElementById('billing-lock-text').innerHTML = `Keep dispatching for ${price}. Cancel any time.`;
+          document.getElementById('billing-lock-actions').innerHTML = billingButtons(b);
+        }
+      }
+      // Reminder in the last week of the trial, or when a payment failed
+      if (banner) {
+        const remind = onBoard && b.can_use && ((b.status === 'trialing' && !b.has_card && left <= 7) || b.status === 'past_due');
+        banner.classList.toggle('hidden', !remind);
+        if (remind) {
+          banner.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 bg-amber-100 border border-amber-300 rounded-xl px-4 py-2.5">
+            <span class="text-sm font-extrabold text-amber-900">${b.status === 'past_due' ? '&#9888; Your last payment failed. Update your card to keep using the board.' : `&#9203; Free trial ends in ${left} day${left === 1 ? '' : 's'}. Add a card to keep going (${price}).`}</span>
+            ${billingButtons(b, true)}
+          </div>`;
+        }
+      }
+    }
+    async function goToBilling(action) {
+      try {
+        const { data, error } = await supabase.functions.invoke('billing', { body: { action } });
+        if (error) {
+          let msg = '';
+          try { msg = (await error.context.json()).error || ''; } catch (e) {}
+          throw new Error(msg || friendlyError(error, 'Billing is not available right now.'));
+        }
+        if (!data?.url) throw new Error('Billing is not available right now.');
+        window.location.href = data.url;
+      } catch (err) {
+        showToast(err.message || 'Billing is not available right now.', 'error');
+      }
+    }
+    const startBillingCheckout = () => goToBilling('checkout');
+    const openBillingPortal = () => goToBilling('portal');
+    // Back from Stripe's card page
+    async function handleBillingReturn() {
+      const params = new URLSearchParams(window.location.search);
+      const res = params.get('billing');
+      if (!res) return;
+      params.delete('billing');
+      history.replaceState(null, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}`);
+      if (res === 'done') {
+        await supabase.functions.invoke('billing', { body: { action: 'refresh' } }).catch(() => {});
+        await refreshBilling();
+        showToast('Card saved. Thank you!', 'success');
+      }
+    }
+
+    // App owner: never bill a company (or start billing it again)
+    async function setCompanyBillingExempt(companyId, exempt) {
+      const { error } = await supabase.rpc('admin_set_billing_exempt', { p_company: companyId, p_exempt: exempt });
+      if (error) return showToast(friendlyError(error, 'Could not change billing.'), 'error');
+      showToast(exempt ? 'This company is now free.' : 'This company is billed normally again.', 'success');
+      loadAdminCompanyList();
+    }
+
     // App owner: delete another company. Logins and passwords go now; data is kept one year.
     let adminCompanyCache = [];
     let deleteCompanyId = null;
@@ -11363,6 +11516,7 @@
       document.getElementById('rate-flat-long').value = appState.rates.flatLong;
       refreshLockedKeyStatus();
       loadTeamList();
+      refreshBilling();
       document.getElementById('setting-company-id').value = appState.companyId || '';
       const companyInviteBox = document.getElementById('company-invite-box');
       if (companyInviteBox) {
@@ -11518,6 +11672,9 @@
       openCompanySetup,
       closeCompanySetup,
       copyDispatcherInviteLink,
+      startBillingCheckout,
+      setCompanyBillingExempt,
+      openBillingPortal,
       removeDispatcher,
       openActivityLog,
       renderActivityLog,
