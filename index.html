@@ -357,6 +357,7 @@
           </button>
           <div id="driver-menu" class="hidden absolute left-0 sm:left-auto sm:right-0 mt-2 w-64 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-50 no-print">
             <button type="button" onclick="closeDriverMenu(); openTimeOffModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128197; Days Off &amp; Back-By Times</button>
+            <button type="button" onclick="closeDriverMenu(); openWashbaySuggest()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#129532; Add a Wash Bay</button>
             <button type="button" id="menu-delete-account-driver" onclick="closeDriverMenu(); openDeleteAccountModal()" class="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-red-700 hover:bg-red-50 cursor-pointer">&#128465; Delete My Account</button>
             <button type="button" id="menu-switch-dispatch" onclick="closeDriverMenu(); switchToDispatchBoard()" class="hidden w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-bold text-slate-800 hover:bg-slate-100 cursor-pointer">&#128421; Switch to Dispatch Board</button>
             <div class="my-1 border-t border-slate-200"></div>
@@ -591,6 +592,7 @@
   <!-- ======================================================================= -->
   <main id="dispatcher-view" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
     <div id="billing-banner" class="hidden no-print"></div>
+    <div id="washbay-banner" class="hidden no-print"></div>
 
     <!-- Original PDF Reader Drawer (Collapsible) -->
     <div class="panel-overlay" onclick="if (event.target === this) closeMenuPanels()">
@@ -1336,6 +1338,36 @@
       <p id="billing-lock-text" class="text-sm text-slate-600"></p>
       <div id="billing-lock-actions" class="space-y-2"></div>
       <p class="text-[11px] text-slate-500">Drivers can still see the loads already pushed to their phones. Your loads and pay records are safe.</p>
+    </div>
+  </div>
+
+  <!-- Driver: suggest a wash bay -->
+  <div id="washbay-suggest-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[65] flex items-center justify-center p-3 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between">
+        <h3 class="font-extrabold text-lg">&#129532; Add a Wash Bay</h3>
+        <button type="button" onclick="document.getElementById('washbay-suggest-modal').classList.add('hidden')" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <form class="p-5 space-y-3" onsubmit="event.preventDefault(); submitWashbaySuggest()">
+        <p class="text-xs text-slate-600">Your dispatcher checks it first. Once approved, every driver and company on the app can use it.</p>
+        <input type="text" id="wb-name" placeholder="Name (e.g. Smith's Wash Out)" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold" />
+        <input type="text" id="wb-address" placeholder="Address, or use your location below" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold" />
+        <button type="button" onclick="useMyLocationForWashbay()" class="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-xs py-2 rounded-xl cursor-pointer">&#128205; I'm at the wash bay now: use my location</button>
+        <textarea id="wb-note" rows="2" placeholder="Anything to know? (hours, cost, trailer fits, livestock only...)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"></textarea>
+        <button type="submit" class="w-full bg-haul-navy text-white font-extrabold py-3 rounded-xl cursor-pointer">Send to Dispatcher</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Dispatcher: review wash bays drivers suggested -->
+  <div id="washbay-review-modal" class="hidden fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[65] flex items-center justify-center p-3 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="bg-haul-navy text-white px-5 py-4 flex items-center justify-between shrink-0">
+        <h3 class="font-extrabold text-lg">Wash Bays From Drivers</h3>
+        <button type="button" onclick="document.getElementById('washbay-review-modal').classList.add('hidden')" class="text-white/80 hover:text-white p-1.5 rounded-lg bg-white/10 cursor-pointer">&#10005;</button>
+      </div>
+      <p class="px-5 pt-3 text-xs text-slate-600">Approve to add it to your wash bays. Approved wash bays are also shared with every company on the app.</p>
+      <div id="washbay-review-list" class="p-4 space-y-2 overflow-y-auto text-sm"></div>
     </div>
   </div>
 
@@ -9606,6 +9638,7 @@
         dispHeader.classList.add('flex');
         renderDispatcherDashboard();
         refreshBilling().then(() => handleBillingReturn());
+        refreshWashbaySuggestions();
         // A new company picks its plants and wash bays the first time the owner opens the board
         if (appState.companySetupDone === false && appState.memberRole === 'owner' && !setupPromptShown) {
           setupPromptShown = true;
@@ -11579,6 +11612,21 @@
             setupItems.set(key, { key, kind, name, address: address.replace(/,\s*USA$/, ''), state: M.addressState(address), lat: p.location?.latitude ?? null, lng: p.location?.longitude ?? null, placeId: p.id, aliases: [], isDefault: false, checked: false, saved: false });
             added++;
           });
+        // Wash bays other haulers' drivers added (approved), inside the same area
+        const shared = await supabase
+          .from('shared_washbays')
+          .select('id, name, address, lat, lng')
+          .gte('lat', rect.south)
+          .lte('lat', rect.north)
+          .gte('lng', rect.west)
+          .lte('lng', rect.east)
+          .limit(100);
+        (shared.data || []).forEach(w => {
+          const key = setupKey(w.name, w.address);
+          if (setupItems.has(key)) return;
+          setupItems.set(key, { key, kind: 'washbay', name: `${w.name} (added by haulers)`, address: w.address, state: M.addressState(w.address), lat: w.lat, lng: w.lng, placeId: null, aliases: [], isDefault: false, checked: false, saved: false });
+          added++;
+        });
         addFrom(washSets, 'washbay');
         addFrom(plantSets, 'plant');
         renderSetupLists();
@@ -11849,6 +11897,114 @@
         await refreshBilling();
         showToast('Card saved. Thank you!', 'success');
       }
+    }
+
+
+    // ---------------------------------------------------------------------------
+    // Wash bays from drivers: drivers suggest, a dispatcher approves, then it's in the
+    // company's list and shared with every company on the app.
+    // ---------------------------------------------------------------------------
+    let wbCoords = null;
+    function openWashbaySuggest() {
+      wbCoords = null;
+      ['wb-name', 'wb-address', 'wb-note'].forEach(id => (document.getElementById(id).value = ''));
+      document.getElementById('washbay-suggest-modal').classList.remove('hidden');
+    }
+    function useMyLocationForWashbay() {
+      if (!navigator.geolocation) return showToast("This phone can't share its location.", 'error');
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          wbCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          const addr = document.getElementById('wb-address');
+          if (!addr.value.trim()) addr.value = `${wbCoords.lat.toFixed(5)}, ${wbCoords.lng.toFixed(5)}`;
+          showToast('Location added.', 'success');
+        },
+        () => showToast("Couldn't get your location. Type the address instead.", 'error'),
+        { enableHighAccuracy: true, timeout: 15000 }
+      );
+    }
+    async function submitWashbaySuggest() {
+      const name = val('wb-name').trim();
+      const address = val('wb-address').trim();
+      if (!name || !address) return showToast('Enter a name and an address (or use your location).', 'error');
+      const drv = appState.drivers.find(d => d.id === uiState.session.driverId);
+      const pin = address.match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
+      const coords = wbCoords || (pin ? { lat: Number(pin[1]), lng: Number(pin[2]) } : null);
+      const { error } = await supabase.from('washbay_suggestions').insert({
+        company_id: appState.companyId,
+        suggested_by_name: drv?.name || 'Driver',
+        name,
+        address,
+        lat: coords?.lat ?? null,
+        lng: coords?.lng ?? null,
+        note: val('wb-note').trim() || null
+      });
+      if (error) return showToast(friendlyError(error, 'Could not send it.'), 'error');
+      document.getElementById('washbay-suggest-modal').classList.add('hidden');
+      showToast('Sent! Your dispatcher will check it.', 'success');
+    }
+
+    let pendingWashbays = [];
+    async function refreshWashbaySuggestions() {
+      const { data, error } = await supabase
+        .from('washbay_suggestions')
+        .select('*')
+        .eq('company_id', appState.companyId)
+        .eq('status', 'pending')
+        .order('created_at');
+      pendingWashbays = error ? [] : data || [];
+      const banner = document.getElementById('washbay-banner');
+      if (banner) {
+        banner.classList.toggle('hidden', !pendingWashbays.length);
+        banner.innerHTML = pendingWashbays.length
+          ? `<div class="flex flex-wrap items-center justify-between gap-2 bg-sky-50 border border-sky-300 rounded-xl px-4 py-2.5">
+              <span class="text-sm font-extrabold text-sky-900">&#129532; ${pendingWashbays.length} wash bay${pendingWashbays.length === 1 ? '' : 's'} added by drivers waiting for your OK</span>
+              <button type="button" onclick="openWashbayReview()" class="text-xs px-3 py-1.5 bg-sky-700 hover:bg-sky-800 text-white font-extrabold rounded-xl cursor-pointer">Review</button>
+            </div>`
+          : '';
+      }
+    }
+    function openWashbayReview() {
+      const list = document.getElementById('washbay-review-list');
+      list.innerHTML = pendingWashbays.length
+        ? pendingWashbays
+            .map(
+              w => `<div class="border border-slate-200 rounded-xl p-3 space-y-1">
+                <div class="font-extrabold text-slate-900">${escapeHtml(w.name)}</div>
+                <div class="text-xs text-slate-600">${escapeHtml(w.address)} &bull; <a class="text-blue-700 font-bold" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(w.lat != null ? `${w.lat},${w.lng}` : w.address)}">map</a></div>
+                ${w.note ? `<div class="text-xs text-slate-700">&#128172; ${escapeHtml(w.note)}</div>` : ''}
+                <div class="text-[11px] text-slate-500">From ${escapeHtml(w.suggested_by_name || 'a driver')}</div>
+                <div class="flex gap-2 pt-1">
+                  <button type="button" data-id="${escapeHtml(w.id)}" onclick="reviewWashbay(this.dataset.id, true)" class="flex-1 bg-emerald-700 text-white font-extrabold text-xs py-2 rounded-lg cursor-pointer">Approve</button>
+                  <button type="button" data-id="${escapeHtml(w.id)}" onclick="reviewWashbay(this.dataset.id, false)" class="flex-1 bg-slate-100 text-slate-800 font-extrabold text-xs py-2 rounded-lg cursor-pointer">Reject</button>
+                </div>
+              </div>`
+            )
+            .join('')
+        : '<p class="text-slate-500 font-semibold">Nothing waiting.</p>';
+      document.getElementById('washbay-review-modal').classList.remove('hidden');
+    }
+    async function reviewWashbay(id, approve) {
+      // Find it on the map first, so other haulers can find it by area
+      let lat = null;
+      let lng = null;
+      const w = pendingWashbays.find(x => x.id === id);
+      if (approve && w && w.lat == null) {
+        try {
+          const res = await window.__modExtractor.callGoogleProxy({ action: 'places', query: w.address, max: 1 });
+          const loc = res.ok ? (await res.json()).places?.[0]?.location : null;
+          if (loc) {
+            lat = loc.latitude;
+            lng = loc.longitude;
+          }
+        } catch (e) {}
+      }
+      const { error } = await supabase.rpc('review_washbay_suggestion', { p_id: id, p_approve: approve, p_lat: lat, p_lng: lng });
+      if (error) return showToast(friendlyError(error, 'Could not save.'), 'error');
+      showToast(approve ? 'Approved: added to your wash bays and shared with other haulers.' : 'Rejected.', 'success');
+      await refreshWashbaySuggestions();
+      if (approve) await fetchTenantDataFromSupabase();
+      openWashbayReview();
     }
 
     // App owner: never bill a company (or start billing it again)
@@ -12127,6 +12283,11 @@
       closeCompanySetup,
       copyDispatcherInviteLink,
       startBillingCheckout,
+      openWashbaySuggest,
+      useMyLocationForWashbay,
+      submitWashbaySuggest,
+      openWashbayReview,
+      reviewWashbay,
       setCompanyBillingExempt,
       openBillingPortal,
       removeDispatcher,
